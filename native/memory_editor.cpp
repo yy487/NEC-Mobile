@@ -1,4 +1,12 @@
 #include "memory_editor.h"
+#include <atomic>
+
+namespace {
+std::atomic<bool> searchCancelled{false};
+struct SearchCancelled {};
+void checkSearch() { if (searchCancelled.load(std::memory_order_relaxed)) throw SearchCancelled{}; }
+}
+void MemoryEditor::cancelSearch(bool cancel) { searchCancelled.store(cancel, std::memory_order_relaxed); }
 #include <algorithm>
 #include <cstring>
 #include <sstream>
@@ -129,11 +137,16 @@ void MemoryEditor::search(const std::vector<NecMemoryRegion>& regions, const std
     if (!first && (mask != mask_ || selected != region_ || relation == 1)) throw std::runtime_error("更换格式、区域或初始值模式时，请先重新搜索");
     if (!first && !count_) throw std::runtime_error("没有候选地址，请重新搜索");
     std::vector<Scan> fresh;
-    uint64_t totalBytes = 0;
+    uint64_t workBytes = 0;
     if (first) {
+        unsigned formats = unsigned(__builtin_popcount(unsigned(mask)));
         for (const auto& r : regions) if (selected == -1 || r.id == uint32_t(selected)) {
-            if (!r.data || !r.size || totalBytes + r.size > 128 * 1024 * 1024) throw std::runtime_error("所选内存过大，请选择单个内存区域");
-            totalBytes += r.size;
+            if (!r.data || !r.size || r.size > 128 * 1024 * 1024) throw std::runtime_error("所选内存区域无效或过大");
+            workBytes += r.size + ((r.size + 63) / 64) * sizeof(uint64_t) * formats;
+            if (workBytes > 64 * 1024 * 1024) throw std::runtime_error("搜索工作内存超过 64 MB，请选择较小区域或单一数值格式");
+        }
+        for (const auto& r : regions) if (selected == -1 || r.id == uint32_t(selected)) {
+            checkSearch();
             Scan scan; scan.region = r.id; scan.previous.assign(r.data, r.data + r.size);
             for (int t = 0; t < 11; ++t) if (mask & (1 << t)) scan.bits[t].resize((r.size + 63) / 64);
             fresh.push_back(std::move(scan));
@@ -141,29 +154,23 @@ void MemoryEditor::search(const std::vector<NecMemoryRegion>& regions, const std
         if (fresh.empty()) throw std::runtime_error("没有可搜索的游戏内存");
     }
     auto& scans = first ? fresh : scans_;
-    std::vector<std::vector<uint8_t>> snapshots;
-    if (!first) for (const auto& scan : scans) {
-        Ref ref{scan.region, scan.previous.size(), 0, 0};
-        auto* data = locate(regions, ref);
-        snapshots.emplace_back(data, data + ref.size);
-    }
     uint64_t found = 0;
-    size_t scanIndex = 0;
     for (auto& scan : scans) {
         Ref ref{scan.region, scan.previous.size(), 0, 0};
-        std::vector<uint8_t> current;
-        if (!first) current = std::move(snapshots[scanIndex++]);
-        const uint8_t* now = first ? scan.previous.data() : current.data();
+        // The host executes searches while paused, on the sole emulation thread.
+        const uint8_t* now = first ? scan.previous.data() : locate(regions, ref);
         for (int t = 0; t < 11; ++t) if (mask & (1 << t)) {
             auto& bits = scan.bits[t];
             if (first) {
                 for (size_t offset = 0; offset + width(t) <= ref.size; ++offset) {
+                    if ((offset & 4095) == 0) checkSearch();
                     int64_t value;
                     if (decode(now + offset, t, value) && matches(relation, value, 0, target, upper)) {
                         bits[offset / 64] |= uint64_t(1) << (offset % 64); ++found;
                     }
                 }
             } else for (size_t word = 0; word < bits.size(); ++word) {
+                if ((word & 63) == 0) checkSearch();
                 uint64_t pending = bits[word], kept = 0;
                 while (pending) {
                     unsigned bit = unsigned(__builtin_ctzll(pending)); pending &= pending - 1;
@@ -175,7 +182,7 @@ void MemoryEditor::search(const std::vector<NecMemoryRegion>& regions, const std
                 bits[word] = kept;
             }
         }
-        if (!first) scan.previous = std::move(current);
+        if (!first) std::copy_n(now, ref.size, scan.previous.data());
     }
     if (first) scans_ = std::move(fresh);
     count_ = found; searched_ = true; mask_ = mask; region_ = selected;
@@ -251,6 +258,12 @@ std::string MemoryEditor::command(int action, const std::vector<int64_t>& args) 
         } else if (action == 7) locks_.clear();
         else throw std::runtime_error("修改器操作无效");
         return view(regions, 0);
-    } catch (const std::bad_alloc&) { return "{\"error\":\"内存不足，请清除搜索或选择较小的内存区域\"}"; }
+    } catch (const SearchCancelled&) {
+        scans_.clear(); searched_ = false; count_ = 0;
+        return "{\"error\":\"搜索已取消，候选结果已清除\"}";
+    } catch (const std::bad_alloc&) {
+        scans_.clear(); searched_ = false; count_ = 0;
+        return "{\"error\":\"内存不足，搜索已清除，请选择较小的内存区域\"}";
+    }
       catch (const std::exception& error) { return "{\"error\":" + quoted(error.what()) + '}'; }
 }

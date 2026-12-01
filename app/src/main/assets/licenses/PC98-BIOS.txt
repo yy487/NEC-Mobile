@@ -1,0 +1,10 @@
+PC-98 system BIOS / N88-BASIC(86)
+
+The builtin-bios APK includes the builder-supplied 98,304-byte bios.rom
+from an existing NP21/W installation.
+
+The N88-BASIC(86) version 2.0 portion retains the embedded notice:
+Copyright (C) 1983 by NEC Corporation / Microsoft Corp.
+
+This ROM is a separate runtime resource. NEC Mobile's GPL-2.0-only
+license and NP2kai's MIT license do not apply to the original ROM.

@@ -12,10 +12,14 @@ import android.widget.*;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class PlayerActivity extends Activity implements SurfaceHolder.Callback, AudioManager.OnAudioFocusChangeListener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService stateIo = Executors.newSingleThreadExecutor();
+    private static Future<String> retiringSession;
+    private volatile boolean destroyed, closing, nativeStarted;
+    private boolean startupQueued;
     private final PlayTime playTime = new PlayTime();
     private final String playSession = UUID.randomUUID().toString();
     private long previousPlayTime, sessionRevision;
@@ -51,7 +55,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private InputPresets.Preset inputPreset, suggestedPreset;
     private boolean keypadDirections;
     private int gestureButtons, mouseSpeed;
-    private boolean fullKeyboard, userPaused, resumed, closing, nativeStarted;
+    private boolean fullKeyboard, userPaused, resumed;
     private final Map<String,String> mediaNames = new HashMap<>();
     private List<Library.Disk> gameDisks = new ArrayList<>();
     private String lastStatus = "", gameName;
@@ -80,7 +84,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     };
     private final Runnable statusUpdate = new Runnable() {
         @Override public void run() {
-            if (closing) return;
+            if (closing || !resumed) return;
             updateInputMode();
             int startup = Native.startState();
             if (!startupReported && startup == 2 && !resumeLoading) {
@@ -90,7 +94,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         String error = null;
                         try { stateSlots().load(getIntent().getIntExtra("restoreSlot", StateSlots.AUTO)); } catch (Exception exception) { error = exception.getMessage(); }
                         String result = error;
-                        handler.post(() -> { stateBusy = false; if (!closing) completeStartup(result); });
+                        postUi(() -> { stateBusy = false; if (!closing) completeStartup(result); });
                     });
                 } else completeStartup(null);
             }
@@ -121,6 +125,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Future<String> predecessor = retiringSession;
+        if (state != null) {
+            userPaused = state.getBoolean("userPaused");
+            if (state.getBoolean("restoreSession")) {
+                getIntent().putExtra("continueSession", true);
+                getIntent().putExtra("restoreSlot", StateSlots.AUTO);
+            }
+        }
         String resourceWarning = getIntent().getStringExtra("resourceWarning");
         if (resourceWarning != null && !resourceWarning.isEmpty()) Toast.makeText(this, resourceWarning, Toast.LENGTH_LONG).show();
         String orientation = getIntent().getStringExtra("displayOrientation");
@@ -146,13 +158,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         gameName = getIntent().getStringExtra("gameName");
         if (gameName == null) gameName = "PC-" + platform;
         suggestedPreset = InputPresets.candidate(platform, gameName);
-        try {
-            String id = getIntent().getStringExtra("gameId");
-            GameLibrary.Game game = id == null ? null : new GameLibrary(this, platform).find(id);
-            previousPlayTime = game == null ? 0 : game.playTimeMillis;
-            gameDisks = game == null ? new Library(this, platform).list() : game.media;
-            for (Library.Disk disk : gameDisks) mediaNames.put(disk.file.getAbsolutePath(), disk.name);
-        } catch (Exception exception) { Toast.makeText(this, exception.getMessage(), Toast.LENGTH_LONG).show(); }
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         audioFocus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -262,18 +267,39 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
         }
-        try {
-            nativeStarted = Native.start(platform, getIntent().getStringExtra("directory"), getIntent().getStringExtra("disk"), getIntent().getStringExtra("secondDisk"),
-                    getIntent().getIntExtra("mode", 0), getIntent().getIntExtra("firstIndex", 0), getIntent().getIntExtra("secondIndex", 0), true);
-            if (!nativeStarted) throw new IllegalStateException("已有运行中的内核");
-            handler.post(statusUpdate);
-        } catch (Throwable error) {
-            startupReported = startupFailed = true;
-            android.os.ResultReceiver receiver = getIntent().getParcelableExtra("startupReceiver");
-            Bundle failure = new Bundle(); failure.putString("error", error.getMessage());
-            if (receiver != null) receiver.send(RESULT_CANCELED, failure);
-            dialog().setTitle("启动失败").setMessage(error.getMessage()).setPositiveButton("返回", (dialog, which) -> stop()).show();
-        }
+        boolean exiting = state != null && state.getBoolean("exiting");
+        startupQueued = true;
+        stateIo.execute(() -> {
+            try {
+                if (predecessor != null) {
+                    String error = predecessor.get();
+                    if (error != null) throw new java.io.IOException("界面重建前的会话保存失败：" + error);
+                }
+                if (exiting) { postUi(() -> { closing = true; finish(); }); return; }
+                if (closing) return;
+                String id = getIntent().getStringExtra("gameId");
+                GameLibrary.Game game = id == null ? null : new GameLibrary(this, platform).find(id);
+                List<Library.Disk> disks = game == null ? new Library(this, platform).list() : game.media;
+                nativeStarted = Native.start(platform, getIntent().getStringExtra("directory"), getIntent().getStringExtra("disk"), getIntent().getStringExtra("secondDisk"),
+                        getIntent().getIntExtra("mode", 0), getIntent().getIntExtra("firstIndex", 0), getIntent().getIntExtra("secondIndex", 0), true);
+                if (!nativeStarted) throw new IllegalStateException("已有运行中的内核");
+                postUi(() -> {
+                    if (closing) return;
+                    previousPlayTime = game == null ? 0 : game.playTimeMillis; gameDisks = disks;
+                    for (Library.Disk disk : disks) mediaNames.put(disk.file.getAbsolutePath(), disk.name);
+                    statusUpdate.run();
+                });
+            } catch (Exception error) { postUi(() -> { if (!closing) completeStartup(error.getMessage()); }); }
+        });
+    }
+    private void postUi(Runnable action) {
+        if (!destroyed) handler.post(() -> { if (!destroyed && !isDestroyed()) action.run(); });
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("userPaused", userPaused);
+        state.putBoolean("restoreSession", everRunning || getIntent().getBooleanExtra("continueSession", false));
+        state.putBoolean("exiting", closing);
+        super.onSaveInstanceState(state);
     }
     private void completeStartup(String error) {
         startupReported = true; startupFailed = error != null;
@@ -594,7 +620,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             catch (Exception exception) { error=exception.getMessage(); }
             String result=error;
             boolean restartRequired = restart;
-            handler.post(()-> {
+            postUi(()-> {
                 stateBusy=false;
                 if (isFinishing() || closing) { progress.dismiss(); return; }
                 if (restartRequired) {
@@ -616,7 +642,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         cancelMouse(); closing = true; handler.removeCallbacks(statusUpdate); Native.pause(true);
         stateIo.execute(() -> {
             Native.stop();
-            handler.post(() -> {
+            postUi(() -> {
                 Intent result = new Intent(); result.putExtra("restoreSlot", slot);
                 result.putExtra("gameId", getIntent().getStringExtra("gameId"));
                 setResult(RESULT_OK, result); finish();
@@ -630,7 +656,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 GameLibrary library=new GameLibrary(this,platform); GameLibrary.Game game=library.find(id);
                 if (game==null) throw new java.io.IOException("找不到本游戏记录");
                 Map<String,String> previous = new HashMap<>(game.machineOptions);
-                handler.post(()-> { if (closing || isFinishing()) return;
+                postUi(()-> { if (closing || isFinishing()) return;
                     new MachineSettings(this,game,platform,this::dialog,changed -> {
                         Map<String,String> delta = new HashMap<>();
                         for (MachineOptions.Option option : MachineOptions.all(platform))
@@ -643,10 +669,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                                 if (setting.getValue() == null) current.machineOptions.remove(setting.getKey());
                                 else current.machineOptions.put(setting.getKey(), setting.getValue());
                         }); } catch (Exception error) { message=error.getMessage(); }
-                        String result=message; handler.post(()-> { if (!closing) Toast.makeText(this,result,Toast.LENGTH_LONG).show(); });
+                        String result=message; postUi(()-> { if (!closing) Toast.makeText(this,result,Toast.LENGTH_LONG).show(); });
                     }); }).sound();
                 });
-            } catch (Exception error) { handler.post(()-> { if (!closing) Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show(); }); }
+            } catch (Exception error) { postUi(()-> { if (!closing) Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show(); }); }
         },"read-machine-settings").start();
     }
     private void captureCover() {
@@ -671,7 +697,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     if (output != null && stream != null) output.failWrite(stream);
                     message = exception.getMessage();
                 } finally { image.recycle(); }
-                String text = message; handler.post(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
+                String text = message; postUi(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
             }, "cover-save").start();
         }, handler);
     }
@@ -683,7 +709,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void saveDisplayOption(String key, String value) {
         stateIo.execute(() -> {
             try { new GameLibrary(this, platform).updateGame(getIntent().getStringExtra("gameId"), game -> game.machineOptions.put(key, value)); }
-            catch (Exception error) { handler.post(() -> { if (!closing) Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show(); }); }
+            catch (Exception error) { postUi(() -> { if (!closing) Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show(); }); }
         });
     }
     private void aspectSettings() {
@@ -701,7 +727,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             String error = null;
             try { stateSlots().save(StateSlots.AUTO); autoSavedRevision = revision; } catch (Exception exception) { error = exception.getMessage(); }
             String result = error;
-            handler.post(() -> {
+            postUi(() -> {
                 autoSaving = false;
                 if (closing) return;
                 if (result != null) Toast.makeText(this, "会话保存未完成：" + result, Toast.LENGTH_LONG).show();
@@ -766,7 +792,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         stateBusy = true; applyPause();
         stateIo.execute(() -> {
             String result = Native.mountResult(drive, path, index);
-            handler.post(() -> {
+            postUi(() -> {
                 stateBusy = false;
                 if (closing) return;
                 if (result.isEmpty()) {
@@ -811,7 +837,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             Library.Disk created = disk;
             GameLibrary.Game current = updated;
             String failure = error;
-            handler.post(() -> {
+            postUi(() -> {
                 stateBusy = false;
                 if (closing) { progress.dismiss(); return; }
                 if (failure != null) dialog().setTitle("创建未完成").setMessage(failure).setPositiveButton("知道了", null).show();
@@ -864,9 +890,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             }
             if (error != null) {
                 String failure = error;
-                handler.post(() -> {
+                postUi(() -> {
                     closing = false; userPaused = true; appliedPause = true;
-                    if (resumed) handler.post(statusUpdate);
+                    if (resumed) postUi(statusUpdate);
                     dialog().setTitle("退出存档未完成").setMessage(failure)
                             .setPositiveButton("重试退出", (dialog, which) -> stop())
                             .setNeutralButton("退出但不保存", (dialog, which) -> stop(false))
@@ -886,7 +912,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     @Override protected void onResume() {
         super.onResume(); resumed = true;
         handler.removeCallbacks(statusUpdate);
-        if (nativeStarted && !closing) handler.post(statusUpdate);
+        if (nativeStarted && !closing) postUi(statusUpdate);
         handler.removeCallbacks(timeCheckpoint); handler.postDelayed(timeCheckpoint, 60000);
         requestFocus();
         applyPause();
@@ -900,6 +926,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     @Override protected void onPause() {
         resumed = false; focusGranted = false; applyPause();
+        if (memoryEditor != null) memoryEditor.cancelSearch();
         handler.removeCallbacks(statusUpdate); handler.removeCallbacks(timeCheckpoint);
         checkpointPlayTime();
         saveAutomatic();
@@ -918,15 +945,23 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         playTime.running(false, SystemClock.elapsedRealtime()); checkpointPlayTime();
         if (audio != null) audio.unregisterAudioDeviceCallback(audioDevices);
         unregisterReceiver(noisyAudio);
+        destroyed = true;
+        if (memoryEditor != null) memoryEditor.cancelSearch();
         handler.removeCallbacksAndMessages(null);
         boolean unexpected = !closing;
         closing = true;
-        if (unexpected && nativeStarted) stateIo.execute(() -> {
-            Native.pause(true);
-            if (everRunning && !startupFailed && autoSavedRevision != sessionRevision) try { stateSlots().save(StateSlots.AUTO); } catch (Exception ignored) { }
-            Native.stop();
+        if (unexpected && startupQueued) retiringSession = stateIo.submit(() -> {
+            String error = null;
+            if (nativeStarted) {
+                Native.pause(true);
+                if (everRunning && !startupFailed && autoSavedRevision != sessionRevision)
+                    try { stateSlots().save(StateSlots.AUTO); } catch (Exception failure) { error = failure.getMessage(); }
+                Native.stop();
+            }
             if (isFinishing()) android.os.Process.killProcess(android.os.Process.myPid());
+            return error;
         });
+        else retiringSession = stateIo.submit(() -> null);
         stateIo.shutdown();
         super.onDestroy();
         // Each player lives in its own process so native singleton state cannot leak into the next boot.

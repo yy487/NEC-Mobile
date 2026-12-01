@@ -5,14 +5,14 @@
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:extractNativeLibs="true" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|fontScale|locale|layoutDirection|density|smallestScreenSize|colorMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <activity android:name=".PlayerActivity" android:exported="false" android:process=":emulation"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|fontScale|locale|layoutDirection|density|smallestScreenSize|colorMode"
             android:resizeableActivity="true" />
     </application>
 </manifest>

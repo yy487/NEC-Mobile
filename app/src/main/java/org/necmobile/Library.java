@@ -33,7 +33,7 @@ final class Library {
         public String toString() { return name; }
     }
     Library(Context context, int platform) {
-        this.context = context;
+        this.context = context.getApplicationContext();
         this.platform = platform;
         root = new File(context.getFilesDir(), "pc" + platform);
         roms = platform == 98 ? new File(root, "np2kai") : root;
@@ -93,11 +93,33 @@ final class Library {
         }
         return total;
     }
+    static final class ExpandedInput extends FilterInputStream {
+        private final long limit;
+        long bytes;
+        ExpandedInput(InputStream input, long limit) { super(input); this.limit = limit; }
+        @Override public int read() throws IOException {
+            int value = in.read(); if (value >= 0) count(1); return value;
+        }
+        @Override public int read(byte[] data, int offset, int length) throws IOException {
+            int size = in.read(data, offset, (int)Math.min(length, Math.max(1, limit - bytes + 1)));
+            if (size > 0) count(size); return size;
+        }
+        private void count(int size) throws IOException {
+            bytes += size;
+            if (bytes > limit) throw new IOException("ZIP 展开内容超过导入上限");
+        }
+    }
+    static void drain(InputStream input) throws IOException {
+        byte[] buffer = new byte[65536]; while (input.read(buffer) >= 0) { }
+    }
     Disk importDisk(Uri uri) throws Exception {
         String label = name(uri);
-        String ext = extension(label);
-        List<String> allowed = platform == 88 ? Arrays.asList("d88", "88d") : Arrays.asList("d88", "88d", "fdi", "hdi", "nhd", "hdd", "thd", "xdf", "hdm");
-        if (!allowed.contains(ext)) throw new IOException("当前平台不接收此文件。游戏 ZIP 请先解压，再导入磁盘镜像。");
+        String ext;
+        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException("无法读取磁盘");
+            ext = DiskFormats.extension(platform, label, DiskFormats.prefix(new BufferedInputStream(raw)));
+        }
+        if (ext.isEmpty()) throw new IOException("当前平台不接收此文件。游戏 ZIP 请先解压，再导入磁盘镜像。");
         File file = new File(disks, UUID.randomUUID() + "." + ext);
         AtomicFile storage = new AtomicFile(file);
         FileOutputStream output = storage.startWrite();
@@ -131,26 +153,38 @@ final class Library {
     }
     int importRoms(Uri uri) throws Exception {
         String label = name(uri).toLowerCase(Locale.ROOT);
-        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("无法读取文件");
+        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException("无法读取文件");
+            BufferedInputStream input = new BufferedInputStream(raw);
             if (!label.endsWith(".zip")) {
-                if (!romName(label)) throw new IOException("请选择 ROM、FNT、BMP、WAV，或这些文件的 ZIP 包");
-                rom(input, label); return 1;
+                boolean font = platform == 98 && FontResources.bitmapHeader(DiskFormats.prefix(input));
+                if (!romName(label) && !font) throw new IOException("请选择 ROM、FNT、BMP、WAV，或这些文件的 ZIP 包");
+                String stored = font && (!romName(label) || !label.endsWith(".bmp")) ? UUID.randomUUID() + ".bmp" : label;
+                rom(input, stored);
+                if (!stored.equals(label)) try (OutputStream out = new FileOutputStream(new File(roms, stored + ".label"))) { out.write(label.getBytes(StandardCharsets.UTF_8)); }
+                return 1;
             }
             int count = 0, inspected = 0;
+            long expanded = 0;
             Set<String> seen = new HashSet<>();
             try (ZipInputStream zip = new ZipInputStream(input)) {
                 ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
                     if (++inspected > 512) throw new IOException("ZIP 文件项目过多");
                     String path = entry.getName().replace('\\', '/');
-                    if (entry.isDirectory()) continue;
                     if (path.startsWith("/") || path.contains("../") || path.contains(":")) throw new IOException("ZIP 内含无效路径");
                     String basename = path.substring(path.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
-                    if (!romName(basename)) continue;
-                    if (!seen.add(basename)) throw new IOException("ZIP 内有重名 ROM：" + basename);
-                    if (++count > 128) throw new IOException("ZIP 内 ROM 文件过多");
-                    rom(zip, basename);
+                    ExpandedInput bounded = new ExpandedInput(zip, 512L * 1024 * 1024 - expanded);
+                    BufferedInputStream content = new BufferedInputStream(bounded);
+                    boolean font = platform == 98 && FontResources.bitmapHeader(DiskFormats.prefix(content));
+                    if (!entry.isDirectory() && (romName(basename) || font)) {
+                        if (!seen.add(basename)) throw new IOException("ZIP 内有重名 ROM：" + basename);
+                        if (++count > 128) throw new IOException("ZIP 内 ROM 文件过多");
+                        String stored = font && (!romName(basename) || !basename.endsWith(".bmp")) ? UUID.randomUUID() + ".bmp" : basename;
+                        rom(content, stored);
+                        if (!stored.equals(basename)) try (OutputStream out = new FileOutputStream(new File(roms, stored + ".label"))) { out.write(basename.getBytes(StandardCharsets.UTF_8)); }
+                    }
+                    drain(content); expanded += bounded.bytes;
                 }
             }
             if (count > 0) return count;

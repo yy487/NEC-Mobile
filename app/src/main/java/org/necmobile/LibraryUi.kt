@@ -134,7 +134,7 @@ internal class LibraryUi(private val activity: MainActivity) {
         LaunchedEffect(progress, busy) {
             if (!busy && progress.isNotEmpty()) snackbar.showSnackbar(progress)
         }
-        BackHandler(enabled = settingsGame != null || managementGame != null || launchGame != null || dosDraft != null || importOpen || page != "library") {
+        BackHandler(enabled = busy || settingsGame != null || managementGame != null || launchGame != null || dosDraft != null || importOpen || page != "library") {
             when {
                 launching || activity.isWorking() -> Unit
                 dosDraft != null -> { activity.discardDos(dosDraft!!); dosDraft = null }
@@ -478,7 +478,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                     SettingRow(LibrarySymbol.Chip, "完整机器设置", "CPU、内存、音源、混音器与画面") { openSettings(game) }
                     if (platform == 98) {
                         HorizontalDivider(color = LibraryLine)
-                        SettingRow(LibrarySymbol.Book, "字库设置 · FREECG98.BMP") { activity.gameAction(game, "font") }
+                        SettingRow(LibrarySymbol.Book, "字库设置 · BMP / ROM") { activity.gameAction(game, "font") }
                     }
                 }
                 Section("关联镜像") {

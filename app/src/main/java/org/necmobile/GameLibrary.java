@@ -63,7 +63,7 @@ final class GameLibrary {
         return new Library.Disk(name, file, platform == 88 ? D88.titles(file) : Collections.singletonList(""));
     }
     GameLibrary(Context context, int platform) {
-        this.context = context; this.platform = platform; legacy = new Library(context, platform);
+        this.context = context.getApplicationContext(); this.platform = platform; legacy = new Library(this.context, platform);
     }
     private AtomicFile storage() { return new AtomicFile(new File(legacy.root, "games.json")); }
     private static String stem(String name) {
@@ -71,7 +71,7 @@ final class GameLibrary {
     }
     static boolean hardDisk(Library.Disk disk) { return disk.file.getName().matches("(?i).*\\.(hdi|nhd|hdd|thd)$"); }
     private boolean image(String name) {
-        return name.matches(platform == 88 ? "(?i).*\\.(d88|88d)$" : "(?i).*\\.(d88|88d|fdi|hdi|nhd|hdd|thd|xdf|hdm)$");
+        return DiskFormats.accepts(platform, name);
     }
     private static boolean resource(String name) { return name.matches("[a-z0-9][a-z0-9_.-]{0,95}\\.(rom|fnt|bmp|wav|bin)"); }
     private static boolean coverName(String name) { return name.matches("(?i)(cover|folder|front|title)\\.(png|jpe?g|webp)"); }
@@ -278,10 +278,20 @@ final class GameLibrary {
     private long addFile(Game game, String path, InputStream input, Set<String> seen) throws Exception {
         String name = basename(path);
         String normalized = name.toLowerCase(Locale.ROOT);
+        BufferedInputStream buffered = new BufferedInputStream(input);
+        byte[] prefix = DiskFormats.prefix(buffered);
+        input = buffered;
+        boolean font = platform == 98 && FontResources.bitmapHeader(prefix);
+        String extension = font ? "" : DiskFormats.extension(platform, name, prefix);
+        boolean diskImage = !extension.isEmpty();
         File target;
-        if (image(name)) {
+        if (diskImage) {
             File folder = new File(directory(game), "media"); folder.mkdirs();
-            target = new File(folder, UUID.randomUUID() + normalized.substring(normalized.lastIndexOf('.')));
+            target = new File(folder, UUID.randomUUID() + "." + extension);
+        } else if (font) {
+            if (!seen.add(normalized)) throw new IOException("游戏包内有重名字库：" + name);
+            File folder = new File(directory(game), "firmware-sources/game"); folder.mkdirs();
+            target = new File(folder, normalized.endsWith(".bmp") ? normalized : UUID.randomUUID() + ".bmp");
         } else if (coverName(normalized)) {
             if (cover(game) != null) return 0;
             directory(game).mkdirs(); target = new File(directory(game), normalized);
@@ -292,11 +302,12 @@ final class GameLibrary {
         } else return 0;
         long count;
         try (FileOutputStream out = new FileOutputStream(target)) {
-            count = Library.copy(input, out, image(name) ? DISK_LIMIT : 16 * 1024 * 1024);
+            count = Library.copy(input, out, diskImage ? DISK_LIMIT : 16 * 1024 * 1024);
             if (count == 0) throw new IOException("游戏文件为空：" + name);
             out.getFD().sync();
         }
-        if (image(name)) game.media.add(readDisk(name, target));
+        if (font) try (OutputStream label = new FileOutputStream(new File(target + ".label"))) { label.write(name.getBytes(StandardCharsets.UTF_8)); }
+        if (diskImage) game.media.add(readDisk(name, target));
         return count;
     }
     private Game finish(Game game) throws Exception {
@@ -318,11 +329,11 @@ final class GameLibrary {
                 ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
                     if (++files > 512) throw new IOException("游戏包文件过多");
-                    if (entry.isDirectory()) continue;
                     String path = entry.getName().replace('\\', '/');
                     if (path.startsWith("/") || path.contains("../") || path.contains(":")) throw new IOException("游戏包路径无效");
-                    bytes += addFile(game, path, zip, seen);
-                    if (bytes > 8L * 1024 * 1024 * 1024) throw new IOException("游戏包过大");
+                    Library.ExpandedInput bounded = new Library.ExpandedInput(zip, 8L * 1024 * 1024 * 1024 - bytes);
+                    if (!entry.isDirectory()) addFile(game, path, bounded, seen);
+                    Library.drain(bounded); bytes += bounded.bytes;
                 }
             }
             return finish(game);
@@ -343,10 +354,11 @@ final class GameLibrary {
         try {
             for (Uri uri : images) {
                 String label = legacy.name(uri);
-                if (!image(label)) throw new IOException("PC-" + platform + " 不支持此镜像格式：" + label);
                 try (InputStream input = context.getContentResolver().openInputStream(uri)) {
                     if (input == null) throw new IOException("无法读取：" + label);
+                    int before = game.media.size();
                     bytes += addFile(game, label, input, new HashSet<>());
+                    if (game.media.size() == before) throw new IOException("PC-" + platform + " 不支持此镜像格式：" + label);
                     if (bytes > 8L * 1024 * 1024 * 1024) throw new IOException("游戏镜像总大小超过导入上限");
                 }
             }
@@ -374,7 +386,6 @@ final class GameLibrary {
                 if (++budget[0] > 512) throw new IOException("请选择单个游戏的文件夹");
                 String id = cursor.getString(0), name = cursor.getString(1), mime = cursor.getString(2);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { walk(game, tree, id, seen, budget, depth + 1); continue; }
-                if (!image(name) && !resource(name.toLowerCase(Locale.ROOT)) && !coverName(name)) continue;
                 try (InputStream input = context.getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
                     if (input == null) throw new IOException("无法读取：" + name);
                     budget[1] += addFile(game, name, input, seen);

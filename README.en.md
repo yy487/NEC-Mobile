@@ -4,10 +4,10 @@
 
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-Version **0.26.9**, for **ARM64 devices running Android 8.0 or later**.
+**v1.0 stable release**, for **ARM64 devices running Android 8.0 or later**.
 
-- Android APK `NEC-Mobile-0.26.9-arm64.apk`
-- Source archive `NEC-Mobile-0.26.9-sources.zip`
+- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-builtin-bios-arm64.apk)
+- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -20,14 +20,34 @@ Version **0.26.9**, for **ARM64 devices running Android 8.0 or later**.
 - A dark-green Compose / Material 3 interface with platform switching, a recent-game card, game management, and launch-media sheets.
 - The **最近更新** tab displays current and historical release notes, copied from CHANGELOG during the build.
 - An independent automatic session slot, speed and aspect controls, and phone audio settings.
-- Import PC-98 DOS folders into private HDI disks and select FREECG98.BMP fonts.
+- Import PC-98 DOS folders into private HDI disks and use ANEX86, FREECG98, or NP2 BMP fonts. The bundled-BIOS APK also provides N88-BASIC.
+
+## Why choose NEC Mobile
+
+- **Controls designed for phones.** Slide to move the virtual mouse and tap to click, or hold a swipe direction for continuous key input. The radial tool ball includes Esc, Enter, Space, quick save, and quick load.
+- **A complete setup for each game.** Separate PC-88 and PC-98 libraries keep disk sets, boot options, machine settings, fonts, covers, and memory-edit tables with each game.
+- **Pause and continue later.** Backgrounding and normal exit save an automatic session. Resume it or start fresh next time. Six manual slots and a separate quick slot use streaming compression.
+- **Less startup preparation.** Import disk sets, folders, or ZIPs. Turn a PC-98 DOS folder into a private writable HDI, then swap or eject disks and create save disks during play.
+- **Translation resources and value editing in one place.** Identify BMP fonts by their contents, repair misdecoded disk names, and search, filter, edit, or lock integer and BCD values.
+
+## Comparison with common PC-98 setups
+
+The PC-98 core is based on NP2kai. NEC Mobile combines it with M88 and builds its Android workflow around touch controls, game management, and session recovery.
+
+| Setup | Main focus | NEC Mobile's approach on phones |
+| --- | --- | --- |
+| NP21/W | PC-98 emulation on Windows with detailed machine and peripheral options | A native Android interface keeps machine settings, disks, and resources per game, with touchpad mouse and swipe-key controls |
+| RetroArch + NP2kai | A cross-platform, multi-core frontend with states, rewind, disk control, and layered configuration | One game-management workflow handles PC-88/PC-98 imports, fonts, boot environments, control presets, automatic sessions, and value editing |
+| DOSBox-X | A cross-platform environment for DOS, older Windows software, and PC-98, with configuration and debugging tools | A phone-focused PC-88/PC-98 workflow adds DOS-folder-to-HDI import, a dedicated quick slot, background recovery, and mobile audio routing |
+
+References: [NP21/W](https://simk98.github.io/np21w/) · [NP2kai core features](https://docs.libretro.com/library/neko_project_ii_kai/) · [RetroArch overrides](https://docs.libretro.com/guides/overrides/) · [DOSBox-X](https://github.com/joncampbell123/dosbox-x)
 
 ## Getting started
 
 Menu labels below match the app's Chinese interface.
 
 1. Install the APK and use the top **PC-88 / PC-98** selector. The app remembers the last platform.
-2. The app supplies default boot firmware and fonts. Import game-specific firmware through **设置 → 系统 ROM / 字库**, or include it in the game's folder or ZIP.
+2. The app prepares default boot firmware and fonts. The bundled-BIOS APK also prepares N88-BASIC. Import game-specific firmware through **设置 → 系统 ROM / 字库**, or include it in the game's folder or ZIP.
 3. Use **添加游戏 → 选择镜像** to select a game's disk set and enter its name. Folder, ZIP, and PC-98 DOS-directory import options are also available.
 4. Use the list's play button to start, then choose resume or restart when a session exists. Tap a title or its menu to manage the game. Edit **启动环境与盘位** for PC-98, or **默认盘位** for PC-88. Floppy A, floppy B, and the hard disk have independent slots and a selectable boot device.
 
@@ -36,14 +56,14 @@ The app stores game progress in imported disk copies. The recent-game card offer
 | Platform | Accepted disk formats |
 | --- | --- |
 | PC-88 | D88, 88D, with up to 64 embedded disks per file |
-| PC-98 floppy | D88, 88D, FDI, XDF, HDM |
+| PC-98 floppy | D88, 88D, D98, 98D, FDI, NFD (R0/R1), XDF, HDM |
 | PC-98 hard disk | HDI, NHD, HDD, THD, loaded through the boot configuration |
 
 **游戏管理** provides renaming, machine and sound settings, disk export, and removal. For a cover, use a PNG, JPEG, or WebP image named `cover`, `folder`, `front`, or `title`. You can also capture the current game screen through **菜单 → 更多设置 → 将当前画面设为封面**.
 
 ## Controls
 
-Tap the translucent floating button to expand or collapse the shortcuts. Drag it to either edge. Portrait and landscape positions are saved separately. The panel provides Enter, keyboard, input mode, and menu, plus Space on PC-88. Back closes the expanded panel.
+Tap the translucent floating button to expand or collapse the shortcuts. Drag it to either edge. Portrait and landscape positions are saved separately. The radial panel provides Esc, Enter, Space, quick save, quick load, keyboard, input mode, and menu. Back closes the expanded panel.
 
 Choose automatic configuration, virtual mouse, or swipe keys through **菜单 → 操作方式 / 鼠标**. Automatic configuration uses an applied preset, then the previous control mode, with swipe keys as the initial default. Complete guest mouse transactions offer a **试用鼠标** suggestion. Tap it to select and remember mouse mode for this game. Tap the in-game control-mode button to switch, or hold it to open settings. A pending switch takes effect when the current touch ends.
 
@@ -74,7 +94,7 @@ The list contains floppy disks imported for that game. For a D88 file containing
 
 Open **菜单 → 即时存档 / 读档** to manage six manual slots, the quick slot, and the automatic session slot. You can load an existing state after starting the game again.
 
-Manual, quick, and automatic states use fast streaming compression. Older states remain readable and are compressed after a successful load. After exiting the game, use **设置 → 数据占用与清理 → 压缩已有即时档** to compress existing slots and see the space reclaimed. Compressed states require version 0.26.9 or later. Saving and loading briefly use uncompressed temporary files, which are removed when the operation finishes.
+Manual, quick, and automatic states use fast streaming compression. Older states remain readable and are compressed after a successful load. After exiting the game, use **设置 → 数据占用与清理 → 压缩已有即时档** to compress existing slots and see the space reclaimed. Saving and loading briefly use uncompressed temporary files, which are removed when the operation finishes.
 
 A save state contains the CPU, memory, device state, mounted disk selection, and MIDI channels. Loading a state combines the restored machine state with the disks' current contents. The game's own save function writes progress to the disk copies.
 
@@ -105,7 +125,7 @@ Speed settings are 50%, 100%, 150%, and 200%; audio pitch follows speed. Full-sp
 
 **设置 → 手机音频输出** sets the shared output rate and buffer for subsequent launches. **更多设置 → 实际音频输出** in the player shows the active route and actual AAudio parameters. Core PCM is resampled to the output rate.
 
-Select or import PC-98 fonts through **游戏管理 → 字库设置 · FREECG98.BMP**. Imports are selected immediately for the next launch. Priority is manual choice, game package, global import, then bundled font. Within each source, FREECG98.BMP and FONT.BMP take priority over FONT.ROM. Supported BMP files are uncompressed 2048×2048 1-bit images; the app prepares a runtime copy and preserves the original. The last-start information shows the format accepted by the core.
+Select or import PC-98 fonts through **游戏管理 → 字库设置 · BMP / ROM**. ANEX86, FREECG98 and NP2 uncompressed 2048×2048 1-bit BMP fonts and FONT.ROM are supported. BMP fonts are identified by their contents, so companion files in folders and ZIPs keep their original names. Imports are selected for the next launch. Priority is manual choice, game package, global import, then bundled font. The app prepares a runtime copy and preserves the original. The last-start information shows the format accepted by the core.
 
 Companion BMP fonts can use extended Shift_JIS codes and full-width punctuation in half-width banks. The core adapts recognized font conversion routines automatically, without changing disk images.
 
@@ -144,6 +164,7 @@ The APK includes the emulator cores and runtime libraries. Phones require Androi
 | Game disks, complete DOS folders, and game-specific drivers | Supplied by the player, including launch scripts and resident programs |
 | PC-88 BASIC, floppy, character, and kanji ROMs | Bundled for the six supported BASIC modes |
 | PC-98 compatible BIOS, standard font, and default sound BIOS | Supplied by the core and APK for the default configuration |
+| Original PC-98 system BIOS and N88-BASIC | Included and prepared automatically in this release's `builtin-bios` APK; choose a fresh restart after upgrading to use the new ROM |
 | DOS system | Bundled FreeDOS(98), with support for importing alternative PC-98 HDI templates |
 | SF2 soundfont | Imported by the player when enabling MIDI |
 | Fonts for translations or custom character mappings | Supplied with the game; standard fonts are bundled |
@@ -165,6 +186,8 @@ The build uses Gradle Wrapper 9.1.0, AGP 9.0.0, Kotlin/Compose compiler 2.2.10, 
 Restore the original `.cache/signing/development.jks` for an upgrade. For a new project, create your own RSA keystore at that path with alias `necmobile` and development password `android`. Private keys are excluded from source archives.
 
 The default build includes FreeDOS(98). To package your own MS-DOS resources locally, run `scripts/build.py --bundle-dos --dos-assets <asset-directory>` with the DOS files in its `dos/` subdirectory. The [Chinese build guide](README.md) lists the supported asset names.
+
+To bundle an original PC-98 BIOS locally, place `bios.rom` under `firmware/pc98/` in an asset directory and run `scripts/build.py --bundle-bios --bios-assets <asset-directory>`. The `builtin-bios` APK prepares BIOS and N88-BASIC automatically. Choose a fresh restart when replacing a ROM used by an older session.
 
 ### Source archive
 

@@ -73,6 +73,9 @@ final class MemoryEditorUi {
         int p=Ui.dp(activity,14); body.setPadding(p,p,p,p);
         ScrollView scroll=new ScrollView(activity); scroll.setFillViewport(true); scroll.addView(body);
         main=dialogs.get().setTitle("数值修改器").setView(scroll).setNegativeButton("返回游戏",null).show();
+        main.setOnCancelListener(ignored -> cancelSearch());
+        // Keep PlayerActivity's dismiss listener, which owns the pause count.
+        main.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(ignored -> { cancelSearch(); main.dismiss(); });
         fitForm(main);
         body.addView(Ui.text(activity,"正在读取游戏内存…",16,TEXT));
         if (busy) return;
@@ -109,9 +112,12 @@ final class MemoryEditorUi {
         return out;
     }
     private void refresh(long requestedPage, String notice) { request(0,new long[]{requestedPage},notice,null); }
+    void cancelSearch() { Native.memorySearch(true); }
     private void request(int action, long[] args, String notice, List<Entry> persist) {
         if (busy || !visible()) return;
         busy=true; render("正在处理…");
+        if (action==1) Native.memorySearch(false);
+        if (action==3 || action==5 || (action==4 && args[6]!=0)) changed.run();
         List<Entry> selected=new ArrayList<>(entries);
         io.execute(()-> {
             JSONObject result=null; JSONArray values=new JSONArray(); String failure=null; boolean stored=false;
@@ -124,7 +130,6 @@ final class MemoryEditorUi {
             ui.post(()-> {
                 busy=false;
                 if (savedTable) { entries=new ArrayList<>(persist);storageError=""; }
-                if (completed!=null && (action==3 || action==5 || (action==4 && args[6]!=0))) changed.run();
                 if (!visible()) return;
                 long previous=epoch;
                 if (completed!=null) state=completed;

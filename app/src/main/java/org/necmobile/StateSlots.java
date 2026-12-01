@@ -77,13 +77,20 @@ final class StateSlots {
         }
         game.mode = saved.mode;
         for (MachineOptions.Option option : MachineOptions.all(platform)) {
+            if (hostSetting(option.key)) continue;
             String value = settings.get(option.key);
             if (option.accepts(value)) game.machineOptions.put(option.key, value);
             else game.machineOptions.remove(option.key);
         }
-        if (settings.containsKey("startup_font")) game.fontSelection = settings.get("startup_font");
         game.firmwareRevision = settings.getOrDefault("firmware_revision", "");
         return saved.media;
+    }
+    private static boolean hostSetting(String key) {
+        return key.startsWith("display_") || key.startsWith("audio_") || key.startsWith("startup_") ||
+                key.equals("host_speed") || key.equals("host_fullspeed") || key.equals("output_volume") ||
+                key.equals("midi_volume") || key.equals("midi_soundfont") || key.equals("np2kai_Seek_Vol") ||
+                key.startsWith("np2kai_volume_") || key.equals("m88_fm") || key.equals("m88_ssg") ||
+                key.equals("m88_adpcm") || key.equals("m88_rhythm");
     }
     boolean references(GameLibrary.Game game, int platform, File file) throws Exception {
         String name = file.getCanonicalPath();

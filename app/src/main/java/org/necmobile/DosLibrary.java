@@ -151,8 +151,8 @@ final class DosLibrary {
                     Library.copy(input, output, 4L * 1024 * 1024 * 1024);
                 }
                 try (ZipFile zip = new ZipFile(archive, OEM)) {
+                    if (zip.size() > 2048) throw new IOException("ZIP 文件项目过多");
                     List<? extends ZipEntry> entries = Collections.list(zip.entries());
-                    if (entries.size() > 2048) throw new IOException("ZIP 文件项目过多");
                     List<String> files = new ArrayList<>();
                     for (ZipEntry entry : entries) if (!entry.isDirectory()) files.add(entry.getName().replace('\\', '/'));
                     String wrapper = files.isEmpty() ? "" : files.get(0).split("/")[0] + "/";
@@ -266,10 +266,13 @@ final class DosLibrary {
         try {
             Native.buildDosDisk(template.file.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), startup.getBytes(OEM), autoexec.getBytes(OEM));
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
-            for (File file : draft.entries) if (file.isFile() && FontResources.name(file.getName())) {
-                File font = new File(draft.directory, "firmware-sources/game/" + file.getName().toLowerCase(Locale.ROOT));
+            for (File file : draft.entries) if (file.isFile() && (FontResources.name(file.getName()) || FontResources.bitmap(file))) {
+                String name = file.getName().toLowerCase(Locale.ROOT);
+                if (!name.endsWith(".bmp") && FontResources.bitmap(file)) name = UUID.randomUUID() + ".bmp";
+                File font = new File(draft.directory, "firmware-sources/game/" + name);
                 font.getParentFile().mkdirs();
                 if (!font.exists()) try (InputStream input = new FileInputStream(file); FileOutputStream output = new FileOutputStream(font)) { Library.copy(input, output, 16 * 1024 * 1024); }
+                try (OutputStream out = new FileOutputStream(new File(font + ".label"))) { out.write(file.getName().getBytes(StandardCharsets.UTF_8)); }
             }
             draft.game.media.clear();
             draft.game.media.add(new Library.Disk("DOS 游戏硬盘", target));

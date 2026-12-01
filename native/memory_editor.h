@@ -12,6 +12,7 @@ public:
     std::string command(int action, const std::vector<int64_t>& args);
     void tick();
     void invalidate();
+    static void cancelSearch(bool cancel);
 private:
     struct Ref { uint32_t region; size_t size, offset; int type; };
     struct Scan {

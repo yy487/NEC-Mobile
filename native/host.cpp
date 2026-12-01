@@ -240,6 +240,9 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         return regions;
     });
     auto requestEdge = [](std::deque<bool>& edges, bool current, bool requested) {
+        if ((edges.empty() ? current : edges.back()) == requested) return;
+        // Keep at most one pending tap; old taps must not play back after the finger stops.
+        if (edges.size() >= 2) edges.clear();
         if ((edges.empty() ? current : edges.back()) != requested) edges.push_back(requested);
     };
     auto sampleEdge = [](std::deque<bool>& edges, unsigned& hold, bool current, unsigned pressFrames, unsigned releaseFrames) {
@@ -305,6 +308,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         rmdir(recovery.c_str());
         return ok ? "" : "State load failed; current session restored";
     };
+    std::deque<Command> pending;
     try {
         configuration=readMachineConfig(directory.c_str());
         if (platform == 98) {
@@ -370,7 +374,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         auto next = std::chrono::steady_clock::now();
         auto lastFlush = next;
         while (!stopping.load()) {
-            std::deque<Command> pending;
+            pending.clear();
             {
                 std::lock_guard<std::mutex> lock(commandMutex);
                 pending.swap(commands);
@@ -521,14 +525,21 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         { std::lock_guard<std::mutex> lock(statusMutex); startupError = error.what(); }
         startState.store(3);
         message(error.what());
-        if (core) core->close();
+    } catch (...) {
+        { std::lock_guard<std::mutex> lock(statusMutex); startupError = "Unknown core error"; }
+        startState.store(3); message("Unknown core error");
     }
+    if (core) try { core->close(); } catch (...) { }
     closeAudio();
     if (stopping.load()) startState.store(0);
     midiSynth.close();
     if (library) dlclose(library);
     { std::lock_guard<std::mutex> lock(commandMutex);
       workerRunning.store(false);
+      for (auto& command:pending) if (command.result) {
+          try { command.result->set_value("Game session has stopped"); }
+          catch (const std::future_error&) { /* Already completed earlier in this batch. */ }
+      }
       for (auto& command:commands) if (command.result) command.result->set_value("Game session has stopped");
       commands.clear(); }
 }
@@ -574,6 +585,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_state(JNIEnv* env
     return env->NewStringUTF(future.get().c_str());
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_reset(JNIEnv*, jclass) { enqueue({Reset}); }
+extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_memorySearch(JNIEnv*, jclass, jboolean cancel) { MemoryEditor::cancelSearch(cancel); }
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_memory(JNIEnv* env, jclass, jint action, jlongArray arguments) {
     std::vector<int64_t> numbers;
     jsize count = arguments ? env->GetArrayLength(arguments) : 0;

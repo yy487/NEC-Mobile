@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ResultReceiver;
+import android.util.LruCache;
 import android.widget.*;
 import androidx.activity.ComponentActivity;
 import java.io.*;
@@ -17,14 +18,28 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.lang.ref.WeakReference;
 
 public final class MainActivity extends ComponentActivity {
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Library transactions outlive screens, but UI callbacks do not.
+    private static final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean destroyed;
+    private int refreshGeneration;
     private int platform;
     private GameLibrary games;
     private LibraryUi ui;
     private List<GameLibrary.Game> entries = new ArrayList<>();
-    private Map<String, Bitmap> covers = new HashMap<>();
+    private static final class Cover {
+        final File file;
+        final String key;
+        Cover(File file) { this.file = file; key = file.getAbsolutePath() + ":" + file.lastModified() + ":" + file.length(); }
+    }
+    private Map<String, Cover> coverFiles = new HashMap<>();
+    private final Set<String> coverLoads = new HashSet<>();
+    private final LruCache<String, Bitmap> covers = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
+    };
     private Set<String> sessions = new HashSet<>();
     private String progress = "";
     private boolean busy;
@@ -42,7 +57,27 @@ public final class MainActivity extends ComponentActivity {
     boolean isWorking() { ui.observe(); return busy; }
     String progressText() { ui.observe(); return progress; }
     List<GameLibrary.Game> gameEntries() { ui.observe(); return entries; }
-    Bitmap artwork(String id) { ui.observe(); return covers.get(id); }
+    Bitmap artwork(String id) {
+        ui.observe();
+        Cover cover = coverFiles.get(id);
+        if (cover == null) return null;
+        Bitmap cached = covers.get(cover.key);
+        if (cached != null || !coverLoads.add(cover.key)) return cached;
+        io.execute(() -> {
+            BitmapFactory.Options size = new BitmapFactory.Options(); size.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(cover.file.getAbsolutePath(), size);
+            size.inSampleSize = 1;
+            while (size.outWidth / size.inSampleSize > 256 || size.outHeight / size.inSampleSize > 256) size.inSampleSize *= 2;
+            size.inJustDecodeBounds = false;
+            Bitmap image = BitmapFactory.decodeFile(cover.file.getAbsolutePath(), size);
+            postUi(() -> {
+                coverLoads.remove(cover.key);
+                Cover current = coverFiles.get(id);
+                if (image != null && current != null && current.key.equals(cover.key)) { covers.put(cover.key, image); ui.changed(); }
+            });
+        });
+        return null;
+    }
     boolean hasSession(String id) { ui.observe(); return sessions.contains(id); }
     void selectPlatform(int value) {
         if (busy) return;
@@ -50,39 +85,36 @@ public final class MainActivity extends ComponentActivity {
         platform = value;
         getSharedPreferences("library-ui", MODE_PRIVATE).edit().putInt("platform", value).apply();
         games = new GameLibrary(this, value);
-        entries = new ArrayList<>(); covers = new HashMap<>(); progress = "";
+        entries = new ArrayList<>(); coverFiles = new HashMap<>(); progress = "";
         ui.changed(); refresh();
     }
     private void setProgress(String text) { progress = text; ui.changed(); }
+    private void postUi(Runnable action) {
+        if (!destroyed) uiHandler.post(() -> { if (!destroyed && !isFinishing() && !isDestroyed()) action.run(); });
+    }
     private void refresh() {
         GameLibrary selected = games;
         if (selected == null) return;
+        int generation = ++refreshGeneration;
         io.execute(() -> {
             try {
                 List<GameLibrary.Game> loaded = selected.list();
                 loaded.sort(Comparator.comparingLong((GameLibrary.Game game) -> game.played).reversed());
-                Map<String, Bitmap> images = new HashMap<>();
+                Map<String, Cover> images = new HashMap<>();
                 Set<String> resumable = new HashSet<>();
                 for (GameLibrary.Game game : loaded) {
                     if (new StateSlots(selected.directory(game)).hasAuto()) resumable.add(game.id);
                     File file = selected.cover(game);
                     if (file == null) continue;
-                    BitmapFactory.Options size = new BitmapFactory.Options();
-                    size.inJustDecodeBounds = true;
-                    BitmapFactory.decodeFile(file.getAbsolutePath(), size);
-                    size.inSampleSize = 1;
-                    while (size.outWidth / size.inSampleSize > 256 || size.outHeight / size.inSampleSize > 256) size.inSampleSize *= 2;
-                    size.inJustDecodeBounds = false;
-                    Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), size);
-                    if (bitmap != null) images.put(game.id, bitmap);
+                    images.put(game.id, new Cover(file));
                 }
-                runOnUiThread(() -> {
-                    if (games == selected && !isFinishing()) {
-                        entries = loaded; covers = images; sessions = resumable;
+                postUi(() -> {
+                    if (games == selected && generation == refreshGeneration) {
+                        entries = loaded; coverFiles = images; sessions = resumable;
                         ui.entriesChanged(loaded); ui.changed();
                     }
                 });
-            } catch (Exception exception) { runOnUiThread(() -> { if (games == selected) error(exception); }); }
+            } catch (Exception exception) { postUi(() -> { if (games == selected) error(exception); }); }
         });
     }
     private <T> void perform(String text, Callable<T> operation, Consumer<T> complete) {
@@ -91,13 +123,13 @@ public final class MainActivity extends ComponentActivity {
         io.execute(() -> {
             try {
                 T result = operation.call();
-                runOnUiThread(() -> {
+                postUi(() -> {
                     busy = false;
                     if (isFinishing()) return;
                     setProgress(""); refresh(); complete.accept(result); ui.changed();
                 });
             } catch (Exception exception) {
-                runOnUiThread(() -> { busy = false; if (!isFinishing()) { setProgress("操作未完成"); error(exception); } });
+                postUi(() -> { busy = false; if (!isFinishing()) { setProgress("操作未完成"); error(exception); } });
             }
         });
     }
@@ -133,29 +165,42 @@ public final class MainActivity extends ComponentActivity {
                 if (game == null) throw new IOException("找不到本游戏记录");
                 LaunchMedia media = resume ? new StateSlots(selected.directory(game)).restore(game, launchPlatform, restoreSlot) : requestedMedia;
                 PreparedLaunch prepared = selected.prepare(game, media, resume);
-                runOnUiThread(() -> {
+                postUi(() -> {
                     busy = false; setProgress("");
                     Intent intent = prepared.intent(this);
                     intent.putExtra("continueSession", resume);
                     intent.putExtra("restoreSlot", restoreSlot);
-                    intent.putExtra("startupReceiver", new ResultReceiver(new Handler(Looper.getMainLooper())) {
-                        @Override protected void onReceiveResult(int result, Bundle data) {
-                            if (result == RESULT_OK) {
-                                ui.launchSucceeded();
-                                io.execute(() -> {
-                                    try { selected.recordStarted(game.id, media, remember && !resume, data == null ? "" : data.getString("machineInfo", "")); }
-                                    catch (Exception exception) { runOnUiThread(() -> error(exception)); }
-                                });
-                            } else if (resume) setProgress(data == null ? "继续会话失败" : data.getString("error", "继续会话失败"));
-                            else ui.launchFailed(data == null ? "启动失败" : data.getString("error", "启动失败"));
-                        }
-                    });
+                    intent.putExtra("startupReceiver", new StartupReceiver(this, selected, game.id, media, remember && !resume, resume));
                     startActivityForResult(intent, 30);
                 });
             } catch (Exception exception) {
-                runOnUiThread(() -> { busy = false; setProgress(""); if (resume) error(exception); else ui.launchFailed(exception.getMessage()); });
+                postUi(() -> { busy = false; setProgress(""); if (resume) error(exception); else ui.launchFailed(exception.getMessage()); });
             }
         });
+    }
+    private static final class StartupReceiver extends ResultReceiver {
+        private final WeakReference<MainActivity> screen;
+        private final GameLibrary library;
+        private final String gameId;
+        private final LaunchMedia media;
+        private final boolean remember, resume;
+        StartupReceiver(MainActivity screen, GameLibrary library, String gameId, LaunchMedia media, boolean remember, boolean resume) {
+            super(new Handler(Looper.getMainLooper()));
+            this.screen = new WeakReference<>(screen); this.library = library; this.gameId = gameId;
+            this.media = media; this.remember = remember; this.resume = resume;
+        }
+        @Override protected void onReceiveResult(int result, Bundle data) {
+            if (result == RESULT_OK) io.execute(() -> {
+                try { library.recordStarted(gameId, media, remember, data == null ? "" : data.getString("machineInfo", "")); }
+                catch (Exception error) { MainActivity owner = screen.get(); if (owner != null) owner.postUi(() -> owner.error(error)); }
+            });
+            MainActivity owner = screen.get();
+            if (owner != null) owner.postUi(() -> {
+                if (result == RESULT_OK) owner.ui.launchSucceeded();
+                else if (resume) owner.setProgress(data == null ? "继续会话失败" : data.getString("error", "继续会话失败"));
+                else owner.ui.launchFailed(data == null ? "启动失败" : data.getString("error", "启动失败"));
+            });
+        }
     }
     void saveDefaultMedia(GameLibrary.Game game, LaunchMedia media) {
         GameLibrary selected = games;
@@ -209,8 +254,8 @@ public final class MainActivity extends ComponentActivity {
         io.execute(() -> {
             try {
                 List<FontResources.Candidate> fonts = new FontResources(this, selected.directory(game)).list();
-                runOnUiThread(() -> ui.fontsLoaded(game.id, fonts));
-            } catch (Exception exception) { runOnUiThread(() -> error(exception)); }
+                postUi(() -> ui.fontsLoaded(game.id, fonts));
+            } catch (Exception exception) { postUi(() -> error(exception)); }
         });
     }
     void chooseGameFont(GameLibrary.Game game) { resourceGameId = game.id; chooseFile(60, false); }
@@ -376,9 +421,9 @@ public final class MainActivity extends ComponentActivity {
         io.execute(() -> {
             try {
                 GameLibrary.Game game = new DosLibrary(this).commit(draft, template, entry, directory, drive, initialization);
-                runOnUiThread(() -> { busy = false; setProgress("DOS 游戏硬盘已建立"); ui.dosFinished(); refresh(); });
+                postUi(() -> { busy = false; setProgress("DOS 游戏硬盘已建立"); ui.dosFinished(); refresh(); });
             } catch (Exception error) {
-                runOnUiThread(() -> { busy = false; setProgress(""); ui.dosFailed(error.getMessage()); });
+                postUi(() -> { busy = false; setProgress(""); ui.dosFailed(error.getMessage()); });
             }
         });
     }
@@ -409,6 +454,7 @@ public final class MainActivity extends ComponentActivity {
                     long deadline = android.os.SystemClock.uptimeMillis() + 5000;
                     handler.post(new Runnable() {
                         @Override public void run() {
+                            if (destroyed || isFinishing() || isDestroyed()) return;
                             android.app.ActivityManager manager = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
                             List<android.app.ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
                             boolean alive = processes != null && processes.stream().anyMatch(process -> process.processName.equals(getPackageName() + ":emulation"));
@@ -517,5 +563,12 @@ public final class MainActivity extends ComponentActivity {
             }, license -> ui.showDocument(list[index], license)));
         } catch (Exception exception) { error(exception); }
     }
-    @Override protected void onDestroy() { io.shutdown(); super.onDestroy(); }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) covers.evictAll();
+    }
+    @Override protected void onDestroy() {
+        destroyed = true; uiHandler.removeCallbacksAndMessages(null); covers.evictAll(); coverFiles.clear();
+        super.onDestroy();
+    }
 }

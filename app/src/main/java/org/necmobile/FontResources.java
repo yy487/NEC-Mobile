@@ -25,14 +25,32 @@ final class FontResources {
         global = new Library(context, 98).roms;
     }
     static boolean name(String name) { return name.equalsIgnoreCase("font.bmp") || name.equalsIgnoreCase("freecg98.bmp") || name.equalsIgnoreCase("font.rom"); }
+    static boolean bitmapHeader(byte[] data) {
+        if (data.length < 54 || data[0] != 'B' || data[1] != 'M') return false;
+        ByteBuffer header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        long dib = Integer.toUnsignedLong(header.getInt(14)), pixels = Integer.toUnsignedLong(header.getInt(10));
+        return dib >= 40 && pixels >= 14 + dib + 8 && header.getInt(18) == 2048 && header.getInt(22) == 2048 &&
+                header.getShort(26) == 1 && header.getShort(28) == 1 && header.getInt(30) == 0;
+    }
+    static boolean bitmap(File file) throws IOException {
+        try (BufferedInputStream input = new BufferedInputStream(new FileInputStream(file))) {
+            return bitmapHeader(DiskFormats.prefix(input));
+        }
+    }
     void retainLegacy() throws IOException {
-        for (String name : new String[]{"font.bmp", "freecg98.bmp", "font.rom"}) {
-            File file = new File(runtime, name);
-            if (!file.isFile() || new File(runtime, ".bundled-firmware/" + name).isFile() || new File(runtime, ".prepared-fonts/" + name).isFile()) continue;
-            File saved = new File(originals, "legacy/" + name);
+        File[] files = runtime.listFiles(File::isFile);
+        if (files == null) return;
+        for (File file : files) {
+            String name = file.getName();
+            if (new File(runtime, ".bundled-firmware/" + name).isFile() || new File(runtime, ".prepared-fonts/" + name).isFile()) continue;
+            boolean bmp = bitmap(file);
+            if (!bmp && !name.equalsIgnoreCase("font.rom")) continue;
+            String stored = bmp && !name.toLowerCase(Locale.ROOT).endsWith(".bmp") ? name + ".bmp" : name;
+            File saved = new File(originals, "legacy/" + stored);
             if (!saved.isFile()) {
                 saved.getParentFile().mkdirs();
                 try (InputStream input = new FileInputStream(file)) { write(input, saved); }
+                try (OutputStream out = new FileOutputStream(new File(saved + ".label"))) { out.write(name.getBytes(StandardCharsets.UTF_8)); }
             }
         }
     }
@@ -52,8 +70,15 @@ final class FontResources {
                         source.equals("manual") ? "游戏手选" : source.equals("game") ? "游戏包自带" : "已有游戏字库"));
             }
         }
-        for (String name : new String[]{"freecg98.bmp", "font.bmp", "font.rom"})
-            if (new File(global, name).isFile()) result.add(candidate("global/" + name, name, "全局导入"));
+        File[] globals = global.listFiles(File::isFile);
+        if (globals != null) {
+            Arrays.sort(globals, Comparator.comparing(File::getName));
+            for (File file : globals) if (file.getName().equalsIgnoreCase("font.rom") || bitmap(file)) {
+                File label = new File(file + ".label");
+                String display = label.isFile() && label.length() <= 1024 ? new String(read(label), StandardCharsets.UTF_8) : file.getName();
+                result.add(candidate("global/" + file.getName(), display, "全局导入"));
+            }
+        }
         result.add(candidate("bundled/font.rom", "font.rom", "内置字库"));
         return result;
     }
@@ -81,19 +106,25 @@ final class FontResources {
         return read(file);
     }
     private byte[] normalized(String id) throws IOException {
-        byte[] data = bytes(id);
-        if (id.toLowerCase(Locale.ROOT).endsWith(".rom")) {
+        return normalize(bytes(id), id.toLowerCase(Locale.ROOT).endsWith(".rom"));
+    }
+    static byte[] normalize(byte[] data, boolean rawRom) throws IOException {
+        if (data.length < 2 || data[0] != 'B' || data[1] != 'M') {
+            if (!rawRom) throw new IOException("无法识别字库格式：需使用 ANEX86／NP2 BMP 字库或 FONT.ROM");
             if (data.length < 0x46800) throw new IOException("FONT.ROM 数据不足");
             return data;
         }
         if (data.length < 54) throw new IOException("BMP 字库头不完整");
         ByteBuffer header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         long pixels = Integer.toUnsignedLong(header.getInt(10));
-        long dib = Integer.toUnsignedLong(header.getInt(14));
-        if (data[0] != 'B' || data[1] != 'M' || dib < 40 || pixels < 14 + dib ||
-                header.getInt(18) != 2048 || header.getInt(22) != 2048 || header.getShort(26) != 1 ||
-                header.getShort(28) != 1 || header.getInt(30) != 0 || pixels + 524288 > data.length)
+        if (!bitmapHeader(data) || pixels + 524288 > data.length)
             throw new IOException("需使用完整的 2048 × 2048、1 位未压缩 BMP 字库");
+        int palette = 14 + header.getInt(14);
+        int first = (data[palette] & 255) + (data[palette + 1] & 255) + (data[palette + 2] & 255);
+        int second = (data[palette + 4] & 255) + (data[palette + 5] & 255) + (data[palette + 6] & 255);
+        if (first == second) throw new IOException("BMP 字库的前景色和背景色无法区分");
+        if (first > second) for (int i = (int)pixels; i < pixels + 524288; ++i) data[i] = (byte)~data[i];
+        header.putInt(palette, 0); header.putInt(palette + 4, 0x00ffffff);
         header.putInt(34, 524288); header.putInt(2, data.length);
         return data;
     }
@@ -104,7 +135,14 @@ final class FontResources {
     }
     String importManual(Uri uri) throws IOException {
         String label = new Library(context, 98).name(uri);
-        String suffix = label.toLowerCase(Locale.ROOT).endsWith(".rom") ? ".rom" : ".bmp";
+        String suffix;
+        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException("无法读取字库");
+            BufferedInputStream input = new BufferedInputStream(raw);
+            suffix = bitmapHeader(DiskFormats.prefix(input)) ? ".bmp" : ".rom";
+            if (suffix.equals(".rom") && !label.toLowerCase(Locale.ROOT).endsWith(".rom"))
+                throw new IOException("无法识别字库格式：需使用 2048 × 2048、1 位 BMP 字库或 FONT.ROM");
+        }
         String id = "manual/" + UUID.randomUUID() + suffix;
         File file = new File(originals, id); file.getParentFile().mkdirs();
         try {
@@ -131,9 +169,9 @@ final class FontResources {
         if (chosen == null) for (Candidate candidate : candidates)
             if (!candidate.id.startsWith("manual/") && candidate.error == null) { chosen = candidate; break; }
         if (chosen == null) throw new IOException("没有可用的 PC-98 字库");
-        String filename = chosen.id.endsWith(".rom") ? "font.rom" : "font.bmp";
-        runtime.mkdirs();
         byte[] data = normalized(chosen.id);
+        String filename = bitmapHeader(data) ? "font.bmp" : "font.rom";
+        runtime.mkdirs();
         write(new ByteArrayInputStream(data), new File(runtime, filename));
         File markers = new File(runtime, ".prepared-fonts"); markers.mkdirs();
         new File(markers, filename).createNewFile();

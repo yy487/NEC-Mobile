@@ -70,6 +70,9 @@ android {
     providers.gradleProperty("nec.dosAssets").orNull?.let {
         sourceSets.getByName("main").assets.srcDir(rootProject.file(it))
     }
+    providers.gradleProperty("nec.biosAssets").orNull?.let {
+        sourceSets.getByName("main").assets.srcDir(rootProject.file(it))
+    }
     packaging { jniLibs.useLegacyPackaging = true }
 }
 

@@ -69,7 +69,7 @@ public final class CoreFeatureCheck extends Instrumentation {
             } else {
                 Native.pause(true);
                 StateSlots slots=new StateSlots(game); slots.save(1); File firstSlot=slots.folder(1);
-                check(firstSlot!=null && new File(firstSlot,"machine.bin").length()>1024,"commit slot 1");
+                check(firstSlot!=null && new File(firstSlot,"machine.bin.gz").length()>0 && !new File(firstSlot,"machine.bin").exists(),"commit compressed slot 1");
                 Native.mount(1,"",0); slots.save(2);
                 check(Native.disk(1).isEmpty(),"save slot 2 with ejected drive");
                 Native.pause(false); int before=frames.get();
@@ -79,7 +79,7 @@ public final class CoreFeatureCheck extends Instrumentation {
                 check(Native.disk(1).equals(second) && Native.diskIndex(1)==secondIndex,"restore saved drive and embedded index");
                 slots.save(3);
                 // Corrupt a disposable slot; the running session and other slots must survive.
-                try (RandomAccessFile damaged=new RandomAccessFile(new File(slots.folder(2),"machine.bin"),"rw")) { damaged.setLength(12); }
+                try (RandomAccessFile damaged=new RandomAccessFile(new File(slots.folder(2),"machine.bin.gz"),"rw")) { damaged.setLength(12); }
                 boolean refused=false; try { slots.load(2); } catch (IOException expected) { refused=true; }
                 check(refused && Native.disk(1).equals(second),"reject truncated state without ejecting the active disk");
                 check(slots.folder(1).equals(firstSlot),"preserve independent slot 1");

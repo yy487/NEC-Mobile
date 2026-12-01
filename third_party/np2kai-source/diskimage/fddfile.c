@@ -121,6 +121,15 @@ const OEMCHAR	*p;
 	}
 	fddtype = ftype;
 	if (fddtype == FTYPE_NONE) {
+		UINT8 signature[15];
+		FILEH image = file_open_rb(fname);
+		UINT bytes = 0;
+		if (image != FILEH_INVALID) { bytes = file_read(image, signature, sizeof(signature)); file_close(image); }
+		if (bytes == sizeof(signature) &&
+			(!memcmp(signature, "T98FDDIMAGE.R0", 15) || !memcmp(signature, "T98FDDIMAGE.R1", 15))) {
+			fddtype = FTYPE_NFD;
+		}
+		else {
 		p = file_getext(fname);
 		if ((!milstr_cmp(p, str_d88)) || (!milstr_cmp(p, str_88d)) ||
 			(!milstr_cmp(p, str_d98)) || (!milstr_cmp(p, str_98d))) {
@@ -144,6 +153,7 @@ const OEMCHAR	*p;
 //
 		else {
 			fddtype = FTYPE_BETA;
+		}
 		}
 	}
 	fdd = fddfile + drv;
