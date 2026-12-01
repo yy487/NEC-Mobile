@@ -1,0 +1,79 @@
+---
+import { copy } from '../lib/copy';
+import { BASE, ORIGIN, REPO, href, languages, languageNames, locale, type Language, type Page } from '../lib/site';
+import '../styles/site.css';
+interface Props { lang: Language; page: Page; title?: string; }
+const { lang, page, title } = Astro.props;
+const c = copy[lang];
+const pageTitle = title ?? c.titles[page];
+const canonical = new URL(href(lang, page), ORIGIN).href;
+const navigation = ['features', 'download', 'docs', 'compatibility'] as const;
+---
+<!doctype html>
+<html lang={locale[lang]}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>{pageTitle} · NEC Mobile</title>
+    <meta name="description" content={c.descriptions[page]} />
+    <link rel="canonical" href={canonical} />
+    {languages.map(language => <link rel="alternate" hreflang={locale[language]} href={new URL(href(language, page), ORIGIN).href} />)}
+    <link rel="alternate" hreflang="x-default" href={new URL(href('zh', page), ORIGIN).href} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NEC Mobile" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={c.descriptions[page]} />
+    <meta property="og:url" content={canonical} />
+    <link rel="icon" href={`${BASE}/favicon.svg`} type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip" href="#main">{c.skip}</a>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href={href(lang)} aria-label="NEC Mobile">
+          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M6 8l3 2-3 2M12 12h5"/></svg>
+          <span>NEC Mobile</span>
+        </a>
+        <nav class="desktop-nav" aria-label={c.menu}>
+          {navigation.map(item => <a href={href(lang, item)} aria-current={page === item ? 'page' : undefined}>{c.nav[item]}</a>)}
+          <details class="dropdown"><summary>{c.project}<span class="chevron" aria-hidden="true"></span></summary><div class="dropdown-menu">
+            <a href={href(lang, 'changelog')}>{c.nav.changelog}</a>
+            <a href={href(lang, 'about')}>{c.nav.about}</a>
+            <a href={href(lang, 'roadmap')}>{c.nav.roadmap}</a>
+            <a href={REPO}>GitHub</a>
+          </div></details>
+        </nav>
+        <div class="header-tools">
+          <details class="dropdown language"><summary aria-label={c.language}>{lang === 'zh' ? '中文' : lang === 'en' ? 'EN' : '日本語'}<span class="chevron" aria-hidden="true"></span></summary><div class="dropdown-menu">
+            {languages.map(language => <a href={href(language, page)} lang={locale[language]} aria-current={lang === language ? 'true' : undefined}>{languageNames[language]}</a>)}
+          </div></details>
+          <a class="github-link" href={REPO} aria-label={c.github}>GitHub</a>
+          <details class="mobile-menu"><summary aria-label={c.menu}><span></span><span></span><span></span></summary><nav aria-label={c.menu}>
+            {(['home', 'features', 'download', 'docs', 'compatibility', 'changelog', 'about', 'roadmap'] as const).map(item => <a href={href(lang, item)} aria-current={page === item ? 'page' : undefined}>{c.nav[item]}</a>)}
+          </nav></details>
+        </div>
+      </div>
+    </header>
+    <main id="main"><slot /></main>
+    <footer class="site-footer">
+      <div class="container footer-top"><div><a class="brand" href={href(lang)}>NEC Mobile</a><p>{c.footer}</p><p class="small">{c.cores}</p></div><nav aria-label="Footer">
+        <a href={href(lang, 'download')}>{c.nav.download}</a><a href={href(lang, 'docs')}>{c.nav.docs}</a><a href={href(lang, 'roadmap')}>{c.nav.roadmap}</a><a href={`${REPO}/issues`}>{c.issues}</a>
+      </nav></div>
+      <div class="container footer-bottom"><span>NEC Mobile contributors</span><a href={`${REPO}/blob/main/LICENSE.md`}>{c.license}</a><span>GitHub Pages</span></div>
+    </footer>
+    <script>
+      document.addEventListener('click', event => {
+        for (const detail of document.querySelectorAll<HTMLDetailsElement>('header details[open]')) {
+          if (!detail.contains(event.target as Node)) detail.open = false;
+        }
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') for (const detail of document.querySelectorAll<HTMLDetailsElement>('header details[open]')) {
+          detail.open = false; detail.querySelector('summary')?.focus();
+        }
+      });
+    </script>
+  </body>
+</html>

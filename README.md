@@ -2,6 +2,8 @@
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 
+[产品官网](https://yy487.github.io/NEC-Mobile/) · [在线文档](https://yy487.github.io/NEC-Mobile/docs/) · [下载中心](https://yy487.github.io/NEC-Mobile/download/)
+
 在 Android 上运行 PC-88 和 PC-98 游戏。项目将 M88 的 PC-88 内核与 NP2kai 的 PC-98 内核集成到同一个应用，分别管理两种平台的游戏、资源和机器配置。
 
 **v1.0 正式版**，适用于 **Android 8.0 及以上、ARM64** 设备。

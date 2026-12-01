@@ -1,0 +1,12 @@
+---
+import { copy } from '../lib/copy';
+import { apk, bytes, date, href, source, number, REPO, type Release, type Language } from '../lib/site';
+const { lang, release } = Astro.props as { lang: Language; release?: Release };
+const c = copy[lang]; const file = apk(release); const sources = source(release);
+---
+<aside class="release-summary" aria-label={c.latest}>
+  <div class="release-summary-heading"><span class="release-label">{c.latest}</span><strong class="release-version mono">{release?.tag ?? '—'}</strong></div>
+  <dl class="spec-list"><div><dt>{c.published}</dt><dd>{release ? date(release.publishedAt, lang) : '—'}</dd></div><div><dt>{c.platform}</dt><dd>Android 8.0+ / ARM64</dd></div><div><dt>{c.size}</dt><dd>{file ? bytes(file.size) : '—'}</dd></div><div><dt>{c.downloads}</dt><dd>{file ? number(file.downloads, lang) : '—'}</dd></div></dl>
+  <a class="button primary full" href={file?.url ?? `${REPO}/releases/latest`}>{c.downloadApk}</a>
+  <div class="release-links"><a href={sources?.url ?? `${REPO}/releases/latest`}>{c.source}</a><a href={href(lang, 'changelog')}>{c.nav.changelog}</a></div>
+</aside>

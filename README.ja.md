@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | [English](README.en.md) | **日本語**
 
+[公式サイト](https://yy487.github.io/NEC-Mobile/ja/) · [使い方](https://yy487.github.io/NEC-Mobile/ja/docs/) · [ダウンロード](https://yy487.github.io/NEC-Mobile/ja/download/)
+
 PC-88 と PC-98 のゲームを Android で遊ぶためのエミュレーターです。M88 の PC-88 コアと NP2kai の PC-98 コアを一つのアプリに組み込み、ゲームライブラリ、リソース、マシン設定をプラットフォームごとに管理します。
 
 **v1.0 正式版**。**Android 8.0 以降の ARM64 端末**に対応しています。

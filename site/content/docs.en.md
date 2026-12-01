@@ -1,0 +1,69 @@
+## Installation and requirements
+
+Use an ARM64 device running Android 8.0 or later. Download the stable APK and allow installation from that source when Android asks. Updating over the existing app preserves its games and states. Uninstalling removes app-managed data.
+
+The bundled-BIOS APK prepares PC-98 BIOS, N88-BASIC, the standard font, and sound resources. After upgrading an older installation, choose a fresh restart once to use the new ROM instead of an older automatic session.
+
+## Importing games
+
+Select PC-98 or PC-88 at the top, then tap **添加游戏**.
+
+- **Disk images:** select a game's disk set together, enter a name, and import.
+- **Folder or ZIP:** import a complete game package, including companion fonts.
+- **PC-98 DOS folder:** import the complete BAT / EXE / COM game directory, confirm its entry, and create a private writable HDI using FreeDOS(98). Advanced settings contain the working directory, drive letter, and initialization commands.
+
+The app runs imported copies; in-game saves are written to those copies. Selecting only an HDI does not grant access to a neighboring font file. Import that font separately through game management.
+
+## Touch and keyboard controls
+
+Choose controls through **菜单 → 操作方式 / 鼠标**.
+
+| Mode | Action |
+| --- | --- |
+| Touchpad mouse | Slide to move, tap to left-click, tap with two fingers to right-click |
+| Mouse drag | Hold about 350 ms then slide, or hold a bottom-left mouse button while sliding with another finger |
+| Swipe keys | Swipe for one direction input; maintain contact for 420 ms to hold; lift to release |
+| Confirm tap | Send the selected Enter or Space key; two fingers send the other key |
+| Tool ball | Expand for Esc, Enter, Space, quick save/load, keyboard, and menu; drag to reposition |
+
+The screen keyboard has a full layout and physical keyboards are supported. Automatic mode uses an applied preset, then the previous mode, with swipe keys as the initial default. App menu names are currently displayed in Chinese.
+
+## Changing disks during play
+
+Open **菜单 → 更换 / 取出磁盘**, choose floppy A or B as requested, and mount the required disk. Empty drives offer mount; occupied drives also offer eject. Select PC-88 D88 embedded disks by title or index.
+
+The picker can create a persistent 1.2 MB save disk. Hard disks are selected in the launch configuration. One floppy cannot occupy both drives at once.
+
+## States and resuming
+
+Each game has **6 manual slots, 1 quick slot, and 1 automatic session slot**. **快存** overwrites the quick slot and **快读** loads it. Manage manual slots through **菜单 → 即时存档 / 读档**.
+
+Backgrounding and normal exit save an automatic session. Choose resume or fresh restart on the next launch. States restore the machine and media selection while disks keep their current in-game saves. Restart after replacing BIOS or startup resources.
+
+States use streaming compression and older formats remain readable. To back up in-game saves, export the relevant disk through **游戏管理 → 管理磁盘文件 → 导出磁盘副本**.
+
+## Fonts and Japanese disk names
+
+Select or import fonts through **游戏管理 → 字库设置 · BMP / ROM**. Supported fonts include uncompressed 2048×2048 1-bit ANEX86 / NP2 / FREECG98 BMP files and FONT.ROM. BMP files are recognized by contents. Originals are retained and a runtime copy is used on the next launch.
+
+If Japanese disk names were decoded as GBK when extracted, **修复磁盘名称编码** previews GBK → Shift_JIS recovery. It changes library labels only.
+
+## Audio and MIDI
+
+Choose a game's sound board and mixer levels in game management. All six OPNA rhythm samples are bundled. Platform settings contain the phone output rate and buffer controls.
+
+For MIDI, import an SF2 through **设置 → MIDI 音色库**, enable MIDI for the game, and select MIDI music in its own settings. PC-98 defaults to MPU-98 at E0D0/E0D2, IRQ 6.
+
+Disconnecting headphones pauses play. Resume from the menu, or rebuild audio manually through **更多设置 → 恢复声音输出**.
+
+## Value editor
+
+Open **数值修改器** in the running menu and search the current value. Play until it changes, then narrow by its new value, increase, decrease, change, or no change until the candidates are clear.
+
+Integers and BCD support writes, locks, undo, and named tables. Save a state before editing if needed. State loads, resets, and restarts clear search results and locks while preserving tables. The search working-memory budget is 64 MB; select a smaller RAM area or one format for large-memory configurations.
+
+## Storage and cleanup
+
+**设置 → 数据占用与清理** breaks down disks, states, fonts, audio resources, and temporary files. It can compress older states and clean historical leftovers. Successful DOS-to-HDI creation removes the app's staged source folder.
+
+Export important disks before removing games or uninstalling. Android's Clear storage action removes the entire app library and its states.

@@ -1,0 +1,38 @@
+---
+import { copy } from '../lib/copy';
+import { apk, bytes, date, number, markdown, type Language, type ReleaseData } from '../lib/site';
+const { lang, data, full = false } = Astro.props as { lang: Language; data: ReleaseData; full?: boolean };
+const c = copy[lang];
+---
+<div class="release-list" data-releases>
+  <div class="list-heading"><h2>{full ? c.allNotes : c.history}</h2><div class="segmented" role="group" aria-label={c.channel}>
+    <button type="button" aria-pressed="true" data-filter="all">{c.all}</button><button type="button" aria-pressed="false" data-filter="stable">{c.stable}</button><button type="button" aria-pressed="false" data-filter="pre">{c.prerelease}</button>
+  </div></div>
+  {full && <p class="small muted original-note">{c.originalNotes}</p>}
+  <div class="releases">
+    {data.releases.map(release => {
+      const file = apk(release);
+      return <details class="release-entry" data-prerelease={String(release.prerelease)} open={full && release.id === data.latestId}>
+        <summary><div class="release-entry-title"><strong class="mono">{release.tag}</strong><span class:list={['badge', release.prerelease ? 'preview' : '']}>{release.prerelease ? c.prerelease : release.id === data.latestId ? c.latest : c.stable}</span></div><span class="release-entry-meta">{date(release.publishedAt, lang)}{file && <span class="file-meta">{bytes(file.size)} · {number(file.downloads, lang)} {c.fileDownloads}</span>}</span><span class="chevron" aria-hidden="true"></span></summary>
+        <div class="release-entry-body">
+          <div class="release-files"><h3>{c.files}</h3>{release.assets.map(asset => <a href={asset.url}><span>{asset.name}</span><span class="small muted">{bytes(asset.size)} · {number(asset.downloads, lang)} {c.fileDownloads}</span></a>)}<a class="text-link" href={release.url}>{c.releasePage}</a></div>
+          <div class="prose release-notes" set:html={markdown.render(release.body, { idPrefix: `release-${release.id}-` })} />
+        </div>
+      </details>;
+    })}
+  </div>
+  <p class="empty" data-empty hidden>{c.noRelease}</p>
+</div>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-releases]')) {
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-filter]')) button.addEventListener('click', () => {
+      const filter = button.dataset.filter; let visible = 0;
+      for (const item of root.querySelectorAll('[data-filter]')) item.setAttribute('aria-pressed', String(item === button));
+      for (const item of root.querySelectorAll<HTMLDetailsElement>('[data-prerelease]')) {
+        item.hidden = filter === 'pre' ? item.dataset.prerelease !== 'true' : filter === 'stable' ? item.dataset.prerelease === 'true' : false;
+        if (!item.hidden) visible++;
+      }
+      root.querySelector<HTMLElement>('[data-empty]')!.hidden = visible > 0;
+    });
+  }
+</script>

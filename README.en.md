@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | **English** | [日本語](README.ja.md)
 
+[Website](https://yy487.github.io/NEC-Mobile/en/) · [Documentation](https://yy487.github.io/NEC-Mobile/en/docs/) · [Downloads](https://yy487.github.io/NEC-Mobile/en/download/)
+
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
 **v1.0 stable release**, for **ARM64 devices running Android 8.0 or later**.

@@ -1,0 +1,67 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Controls from '../components/Controls.astro';
+import ReleaseSummary from '../components/ReleaseSummary.astro';
+import ReleaseList from '../components/ReleaseList.astro';
+import { copy } from '../lib/copy';
+import { languages, pages, href, date, markdown, slug, apk, REPO, type Language, type Page, type ReleaseData } from '../lib/site';
+import snapshot from '../data/releases.json';
+import docsZh from '../../content/docs.zh.md?raw';
+import docsEn from '../../content/docs.en.md?raw';
+import docsJa from '../../content/docs.ja.md?raw';
+import aboutZh from '../../content/about.zh.md?raw';
+import aboutEn from '../../content/about.en.md?raw';
+import aboutJa from '../../content/about.ja.md?raw';
+import roadmapZh from '../../content/roadmap.zh.md?raw';
+import roadmapEn from '../../content/roadmap.en.md?raw';
+import roadmapJa from '../../content/roadmap.ja.md?raw';
+
+export function getStaticPaths() {
+  return languages.flatMap(lang => pages.map(page => ({
+    params: { path: `${lang === 'zh' ? '' : lang + '/'}${page === 'home' ? '' : page}`.replace(/\/$/, '') || undefined },
+    props: { lang, page }
+  })));
+}
+const { lang, page } = Astro.props as { lang: Language; page: Page };
+const c = copy[lang];
+const data = snapshot as ReleaseData;
+const latest = data.releases.find(release => release.id === data.latestId);
+const bundledBios = /builtin-bios/i.test(apk(latest)?.name ?? '');
+const documents = { docs: { zh: docsZh, en: docsEn, ja: docsJa }, about: { zh: aboutZh, en: aboutEn, ja: aboutJa }, roadmap: { zh: roadmapZh, en: roadmapEn, ja: roadmapJa } };
+const document = page === 'docs' || page === 'about' || page === 'roadmap' ? documents[page][lang] : '';
+const headings = [...document.matchAll(/^## (.+)$/gm)].map(match => ({ title: match[1], id: slug(match[1]) }));
+const highlights = latest?.body.split('\n').filter(line => /^\d+\. /.test(line)).slice(0, 3).map(line => line.replace(/^\d+\. /, '').replaceAll('**', '').split(/[。]/)[0]) ?? [];
+---
+<Layout lang={lang} page={page}>
+  <div class="container">
+    {page === 'home' ? <>
+      <section class="hero">
+        <div class="hero-copy"><p class="eyebrow">{c.eyebrow}</p><h1>{c.hero.split('\n').map((line, i) => <>{i > 0 && <br/>}{line}</>)}</h1><p class="hero-intro">{c.intro}</p><div class="actions"><a class="button primary" href={href(lang, 'download')}>{c.nav.download}</a><a class="button" href={href(lang, 'docs')}>{c.getStarted}</a></div><p class="small muted requirements">{c.requirements}</p></div>
+        <ReleaseSummary lang={lang} release={latest} />
+      </section>
+      <section class="facts" aria-label={c.nav.features}>{c.quickFacts.map(([title, description]) => <div><h2>{title}</h2><p>{description}</p></div>)}</section>
+      <Controls lang={lang} />
+      <section class="section getting-started"><div class="section-heading"><h2>{c.startTitle}</h2><a class="text-link" href={href(lang, 'docs')}>{c.docsLink}</a></div><ol class="steps">{c.steps.map(([title, body]) => <li><h3>{title}</h3><p>{body}</p></li>)}</ol></section>
+      <section class="section recent"><div class="section-heading"><div><p class="eyebrow">{latest?.tag ?? 'NEC Mobile'}</p><h2>{c.currentUpdate}</h2></div><a class="text-link" href={href(lang, 'changelog')}>{c.allNotes}</a></div><div class="recent-body"><time class="mono small muted" datetime={latest?.publishedAt}>{latest ? date(latest.publishedAt, lang) : '—'}</time><div>{lang !== 'zh' && <p class="small muted">{c.originalNotes}</p>}{highlights.length ? <ul>{highlights.map(item => <li>{item}</li>)}</ul> : <a class="text-link" href={href(lang, 'changelog')}>{c.viewNotes}</a>}</div></div></section>
+    </> : <>
+      <div class="page-heading"><p class="eyebrow">NEC MOBILE</p><h1>{c.titles[page]}</h1><p>{c.descriptions[page]}</p></div>
+      {page === 'features' && <>
+        <Controls lang={lang} full />
+        <div class="feature-groups">{c.featureGroups.map(([title, lead, bullets]) => <section class="feature-group"><div><h2>{title}</h2><p class="muted">{lead}</p></div><ul>{bullets.map(item => <li>{item}</li>)}</ul></section>)}</div>
+        <div class="end-links"><a class="button primary" href={href(lang, 'download')}>{c.downloadApk}</a><a class="text-link" href={href(lang, 'docs')}>{c.docsLink}</a></div>
+      </>}
+      {page === 'download' && <>
+        <section class="download-top"><div><h2>{latest?.name ?? c.noStable}</h2><p class="download-requirements">{c.requirements}</p>{bundledBios && <p class="muted">{lang === 'zh' ? '安装包内置 PC-98 BIOS 与 N88-BASIC。覆盖升级后，选择一次“重新启动”，让新 ROM 生效。' : lang === 'en' ? 'The APK includes PC-98 BIOS and N88-BASIC. After upgrading, choose a fresh restart once to use the new ROM.' : 'PC-98 BIOS と N88-BASIC を同梱します。更新後は一度「重新启动」を選び、新しい ROM を使用してください。'}</p>}<a class="text-link" href={href(lang, 'docs')}>{c.docsLink}</a></div><ReleaseSummary lang={lang} release={latest} /></section>
+        <p class="data-note">{c.syncedNote}<br/><span>{c.synced}：<time datetime={data.fetchedAt}>{date(data.fetchedAt, lang, true)} UTC+8</time></span></p>
+        <ReleaseList lang={lang} data={data} />
+      </>}
+      {page === 'changelog' && <><p class="data-note">{c.synced}：<time datetime={data.fetchedAt}>{date(data.fetchedAt, lang, true)} UTC+8</time></p><ReleaseList lang={lang} data={data} full /></>}
+      {page === 'compatibility' && <>
+        <section class="compat-section"><h2>{c.supportedFormats}</h2><div class="table-wrap"><table><thead><tr><th>{c.platform}</th><th>{c.format}</th></tr></thead><tbody><tr><th>PC-88</th><td>D88 / 88D</td></tr><tr><th>PC-98 FDD</th><td>D88 / 88D / D98 / 98D / FDI / NFD R0 · R1 / XDF / HDM</td></tr><tr><th>PC-98 HDD</th><td>HDI / NHD / HDD / THD</td></tr></tbody></table></div></section>
+        <section class="compat-section"><h2>{c.gameRecords}</h2><p class="muted">{c.compatibilityIntro}</p><div class="table-wrap"><table><thead><tr><th>{c.game}</th><th>{c.format}</th><th>{c.recordVersion}</th><th>{c.progress}</th></tr></thead><tbody><tr><th>タウヒード</th><td>PC-98 · NFD</td><td class="mono">1.0</td><td>{c.menuReached}</td></tr></tbody></table></div><p class="record-note"><strong>{c.config}：</strong>{c.tauhidoNote}</p></section>
+        <section class="feedback"><p>{c.compatibilityFoot}</p><a class="button" href={`${REPO}/issues/new?title=${encodeURIComponent('[Compatibility] ')}`}>{c.report}</a></section>
+      </>}
+      {document && <div class="document-layout"><aside class="toc"><span class="eyebrow">{c.guideTitle}</span><nav>{headings.map(item => <a href={`#${item.id}`}>{item.title}</a>)}</nav></aside><article class="prose" set:html={markdown.render(document)} /></div>}
+    </>}
+  </div>
+</Layout>

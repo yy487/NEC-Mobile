@@ -1,0 +1,15 @@
+{
+  "name": "nec-mobile-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-releases.mjs",
+    "dev": "astro dev --host 127.0.0.1",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "astro": "7.4.13",
+    "markdown-it": "15.0.3"
+  }
+}

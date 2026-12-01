@@ -1,0 +1,75 @@
+---
+import { copy } from '../lib/copy';
+import { href, type Language } from '../lib/site';
+const { lang, full = false } = Astro.props as { lang: Language; full?: boolean };
+const c = copy[lang];
+---
+<section class="control-section section" data-demo data-idle={c.demoIdle} data-move={c.demoMove} data-click={c.demoClick} data-single={c.demoSingle} data-hold={c.demoHold} data-release={c.demoRelease} data-enter={c.demoEnter}>
+  <div class="control-copy"><p class="eyebrow">{c.demoLabel}</p><h2>{c.controlsTitle}</h2><p>{c.controlsIntro}</p>
+    <div class="segmented" role="group" aria-label={c.demoLabel}><button type="button" data-mode="mouse" aria-pressed="true">{c.mouse}</button><button type="button" data-mode="keys" aria-pressed="false">{c.keys}</button></div>
+    <p class="small demo-hint" data-mouse-hint>{c.mouseHint}</p><p class="small demo-hint" data-keys-hint hidden>{c.keysHint}</p>
+    {!full && <a class="text-link" href={href(lang, 'features')}>{c.moreFeatures}</a>}
+  </div>
+  <div class="demo-shell"><div class="demo-toolbar"><span>NEC Mobile</span><span class="mono" data-mode-label>{c.mouse}</span></div>
+    <div class="demo-pad" data-pad tabindex="0" role="application" aria-label={c.demoAccessible}>
+      <div class="demo-guide" aria-hidden="true"><span>PC-98 / PC-88</span><span>{c.demoIdle}</span></div>
+      <svg class="demo-cursor" data-cursor width="25" height="30" viewBox="0 0 25 30" aria-hidden="true"><path d="M3 2v23l6-6 5 9 4-2-5-9h9z" fill="currentColor" stroke="white" stroke-width="1.5"/></svg>
+      <div class="keypad" data-keypad hidden aria-hidden="true"><span data-dir="up">8</span><span data-dir="left">4</span><span class="keypad-middle">·</span><span data-dir="right">6</span><span data-dir="down">2</span></div>
+    </div>
+    <div class="demo-status"><span class="status-mark" aria-hidden="true"></span><span data-status aria-live="polite">{c.demoIdle}</span><span class="mono">Esc · Enter · Space</span></div>
+  </div>
+</section>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-demo]')) {
+    const pad = root.querySelector<HTMLElement>('[data-pad]')!;
+    const cursor = root.querySelector<HTMLElement>('[data-cursor]')!;
+    const keypad = root.querySelector<HTMLElement>('[data-keypad]')!;
+    const status = root.querySelector<HTMLElement>('[data-status]')!;
+    let mode = 'mouse', pointer: number | null = null, lastX = 0, lastY = 0, originX = 0, originY = 0;
+    let x = 0.52, y = 0.5, moved = false, direction = '', timer: ReturnType<typeof setTimeout> | undefined;
+    const updateStatus = (key: string) => { status.textContent = root.dataset[key] || ''; };
+    const draw = () => { cursor.style.left = `${x * 100}%`; cursor.style.top = `${y * 100}%`; };
+    const clearKeys = () => { clearTimeout(timer); for (const key of keypad.querySelectorAll('.pressed')) key.classList.remove('pressed'); };
+    function end() { if (pointer !== null) { pointer = null; clearKeys(); direction = ''; updateStatus('release'); } }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-mode]')) button.addEventListener('click', () => {
+      end(); mode = button.dataset.mode!;
+      for (const item of root.querySelectorAll('[data-mode]')) item.setAttribute('aria-pressed', String(item === button));
+      root.querySelector<HTMLElement>('[data-mode-label]')!.textContent = button.textContent;
+      root.querySelector<HTMLElement>('[data-mouse-hint]')!.hidden = mode !== 'mouse';
+      root.querySelector<HTMLElement>('[data-keys-hint]')!.hidden = mode !== 'keys';
+      cursor.hidden = mode !== 'mouse'; keypad.hidden = mode !== 'keys'; updateStatus('idle');
+    });
+    pad.addEventListener('pointerdown', event => {
+      if (pointer !== null) return;
+      pointer = event.pointerId; pad.setPointerCapture(pointer);
+      originX = lastX = event.clientX; originY = lastY = event.clientY; moved = false; pad.focus({ preventScroll: true });
+    });
+    pad.addEventListener('pointermove', event => {
+      if (event.pointerId !== pointer) return;
+      const dx = event.clientX - lastX, dy = event.clientY - lastY;
+      if (Math.hypot(event.clientX - originX, event.clientY - originY) > 9) moved = true;
+      if (mode === 'mouse') {
+        x = Math.max(0.03, Math.min(0.94, x + dx / pad.clientWidth));
+        y = Math.max(0.05, Math.min(0.86, y + dy / pad.clientHeight)); draw(); if (moved) updateStatus('move');
+      } else if (moved && Math.hypot(dx, dy) > 1) {
+        const next = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+        if (direction !== next) {
+          clearKeys(); direction = next; keypad.querySelector(`[data-dir="${direction}"]`)?.classList.add('pressed'); updateStatus('single');
+          timer = setTimeout(() => { if (pointer !== null) updateStatus('hold'); }, 420);
+        }
+      }
+      lastX = event.clientX; lastY = event.clientY;
+    });
+    pad.addEventListener('pointerup', event => {
+      if (event.pointerId !== pointer) return;
+      const tap = !moved; end();
+      if (tap) { updateStatus(mode === 'mouse' ? 'click' : 'enter'); cursor.classList.remove('clicked'); void cursor.offsetWidth; cursor.classList.add('clicked'); }
+    });
+    pad.addEventListener('pointercancel', end); pad.addEventListener('lostpointercapture', end); pad.addEventListener('blur', end);
+    pad.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { end(); updateStatus('release'); }
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); updateStatus(mode === 'mouse' ? 'click' : 'enter'); }
+    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) end(); }); draw();
+  }
+</script>
