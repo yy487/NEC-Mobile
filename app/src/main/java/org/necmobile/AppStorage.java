@@ -27,6 +27,10 @@ final class AppStorage {
             for (GameLibrary.Game game : library.list()) {
                 ids.add(game.id);
                 File directory = library.directory(game);
+                File[] installs = directory.listFiles(file -> file.isDirectory() && file.getName().matches("dos-install-[0-9a-f-]{36}"));
+                if (installs != null) result.addAll(Arrays.asList(installs));
+                File[] pending = new File(directory, "media").listFiles(file -> file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.pending\\.hdi"));
+                if (pending != null) result.addAll(Arrays.asList(pending));
                 StateSlots slots = new StateSlots(directory);
                 result.addAll(slots.unused());
                 result.addAll(slots.temporaryFiles());

@@ -142,7 +142,13 @@ public final class MainActivity extends ComponentActivity {
         } else startFresh(game);
     }
     private void startFresh(GameLibrary.Game game) {
-        if (game.startupReady) launch(game, LaunchMedia.defaults(game), false);
+        if (platform == 98 && game.startupPolicy.equals("auto") && game.startupPlanVersion < BootEnvironment.PLAN_VERSION) {
+            GameLibrary selected = games;
+            perform("正在重新识别启动环境…", () -> selected.refreshStartup(game.id), prepared -> {
+                if (prepared.startupReady) launch(prepared, LaunchMedia.defaults(prepared), false);
+                else ui.openLaunch(prepared, false);
+            });
+        } else if (game.startupReady) launch(game, LaunchMedia.defaults(game), false);
         else ui.openLaunch(game, false);
     }
     void prepareStartup(GameLibrary.Game game, String system, String memory, String source, String entry, boolean defaults) {

@@ -30,6 +30,7 @@ final class GameLibrary {
         String startupPolicy = "auto", startupSystem = "auto", startupEntry = "", startupInstance = "", startupHint = "";
         String hardDisk = "", bootDevice = "auto", startupSource = "", startupMemory = "none";
         boolean startupReady;
+        int startupPlanVersion;
         final Map<String, GeneratedMedia> generatedMedia = new LinkedHashMap<>();
         int mode, firstIndex, secondIndex;
         final Map<String,String> machineOptions = new LinkedHashMap<>();
@@ -127,6 +128,7 @@ final class GameLibrary {
             game.startupHint = row.optString("startupHint");
             game.startupSource = row.optString("startupSource"); game.startupMemory = row.optString("startupMemory", "none");
             game.startupReady = row.optBoolean("startupReady", !game.first.isEmpty());
+            game.startupPlanVersion = row.optInt("startupPlanVersion", 0);
             JSONObject settings=row.optJSONObject("machineOptions");
             if (settings!=null) for (MachineOptions.Option option : MachineOptions.all(platform)) {
                 String value=settings.optString(option.key,null);
@@ -171,6 +173,7 @@ final class GameLibrary {
             row.put("startupPolicy", game.startupPolicy); row.put("startupSystem", game.startupSystem);
             row.put("startupEntry", game.startupEntry); row.put("startupInstance", game.startupInstance);
             row.put("startupHint", game.startupHint); row.put("startupReady", game.startupReady);
+            row.put("startupPlanVersion", game.startupPlanVersion);
             row.put("startupSource", game.startupSource); row.put("startupMemory", game.startupMemory);
             JSONArray media = new JSONArray();
             for (Library.Disk disk : game.media) {
@@ -492,6 +495,14 @@ final class GameLibrary {
         return prepareStartup(id, system, game.startupMemory, game.startupSource, game.startupEntry);
     }
     Game prepareStartup(String id, String system, String memory, String source, String entry) throws Exception {
+        return prepareStartup(id, system, memory, source, entry, true);
+    }
+    Game refreshStartup(String id) throws Exception {
+        Game game = find(id);
+        if (game == null) throw new IOException("找不到本游戏记录");
+        return prepareStartup(id, game.startupSystem, game.startupMemory, game.startupSource, game.startupEntry, false);
+    }
+    private Game prepareStartup(String id, String system, String memory, String source, String entry, boolean force) throws Exception {
         Game work = find(id);
         if (work == null) throw new IOException("找不到本游戏记录");
         if (platform != 98) throw new IOException("DOS 启动环境用于 PC-98");
@@ -501,9 +512,10 @@ final class GameLibrary {
         work.startupMemory = memory; work.startupSource = source; work.startupEntry = entry.trim();
         Set<String> previous = new HashSet<>();
         for (Library.Disk disk : work.media) previous.add(disk.file.getName());
+        try {
         if (system.equals("existing")) work.startupReady = !work.first.isEmpty() || !work.hardDisk.isEmpty();
-        else new BootEnvironment(context, this).prepare(work, true);
-        try { updateGame(id, current -> {
+        else new BootEnvironment(context, this).prepare(work, force);
+        updateGame(id, current -> {
             for (Library.Disk disk : work.media) if (!previous.contains(disk.file.getName()) && work.generatedMedia.containsKey(disk.file.getName()) && current.disk(disk.file.getName()) == null)
                 current.media.add(disk);
             for (Library.Disk disk : current.media) {
@@ -517,6 +529,7 @@ final class GameLibrary {
             current.startupEntry = work.startupEntry; current.startupInstance = work.startupInstance;
             current.startupHint = work.startupHint; current.startupReady = work.startupReady;
             current.startupSource = work.startupSource; current.startupMemory = work.startupMemory;
+            current.startupPlanVersion = work.startupPlanVersion;
             if (current.startupReady) LaunchMedia.defaults(current).validate(current, platform);
         }); } catch (Exception error) {
             for (Library.Disk disk : work.media) if (!previous.contains(disk.file.getName())) disk.file.delete();

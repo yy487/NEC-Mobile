@@ -153,6 +153,8 @@ The app creates a writable system copy for each game. Import your own PC-98 HDI 
 
 PC-98 imports inspect boot records and DOS files. A clear missing-DOS layout with an identifiable entry gets a generated system disk. Games with their own boot environment use their supplied disks.
 
+When a clear launch script depends on programs on other disks and the complete DOS data set can be merged safely, the app builds a private game hard disk while retaining the original images. Boot-media management always shows system selection and preparation; source, entry, and memory-driver options remain in advanced settings. Choose a fresh restart to re-evaluate older automatic startup records.
+
 Open **游戏管理 → 启动环境与盘位** for automatic preparation or FreeDOS(98). For multiple entries, choose the data disk, enter the program path inside it and tap **准备启动环境**. Local builds can include supplied MS-DOS 2.1, 3.3D, 5.0A and 6.2 disks and the DOS 6.2 HIMEM / EMM386 drivers.
 
 Use **管理磁盘文件 → 添加内置磁盘** to create a writable 1.2 MB FAT12 save disk or a DOS maintenance disk. The in-game disk picker can also create save disks and mount them in either floppy drive. Created disks stay in the game's disk list for reuse and export. Boot the FreeDOS maintenance disk in floppy A to use commands such as DIR, COPY, TYPE and SYS.

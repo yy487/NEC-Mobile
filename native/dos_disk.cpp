@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <cstdlib>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -337,7 +338,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_inspectDisk(JNIEn
             }
         }
         f_closedir(&directory);
-        std::string programs;
+        std::string programs, batches;
         unsigned visited = 0;
         std::function<void(const std::string&, unsigned)> scan = [&](const std::string& parent, unsigned depth) {
             require(depth <= 12, "DOS directory tree is too deep");
@@ -356,6 +357,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_inspectDisk(JNIEn
                         if (extension == ".BAT" || extension == ".COM" || extension == ".EXE") {
                             if (!programs.empty()) programs += ',';
                             programs += jsonText(path);
+                            if (extension == ".BAT" && info.fsize <= 65536) {
+                                if (!batches.empty()) batches += ',';
+                                batches += "{\"path\":" + jsonText(path) + ",\"text\":" + jsonText(readFile(("0:/" + path).c_str())) + "}";
+                            }
                         }
                     }
                 }
@@ -363,21 +368,86 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_inspectDisk(JNIEn
             f_closedir(&folder);
         };
         scan("", 0);
-        bool msdos = exists("0:/IO.SYS") && exists("0:/MSDOS.SYS");
+        bool io = exists("0:/IO.SYS"), dos = exists("0:/MSDOS.SYS");
         bool freedos = exists("0:/KERNEL.SYS");
-        bool needsDos = bootCode.find("IO      SYS") != std::string::npos && bootCode.find("MSDOS   SYS") != std::string::npos;
+        bool wantsIo = bootCode.find("IO      SYS") != std::string::npos;
+        bool wantsDos = bootCode.find("MSDOS   SYS") != std::string::npos;
+        bool wantsKernel = bootCode.find("KERNEL  SYS") != std::string::npos;
+        bool msdos = io && (dos || !wantsDos);
+        bool needsDos = (wantsIo && !io) || (wantsDos && !dos) || (wantsKernel && !freedos);
         customTarget |= bootCode.find("M-DOS/98 IPL ver.") != std::string::npos && exists("0:/MDOS.98");
         std::string kind = ((msdos || freedos) && exists("0:/COMMAND.COM")) ? "ready" : customTarget ? "custom" : needsDos ? "missing-dos" : "unknown";
         std::string result = "{\"supported\":true,\"format\":" + jsonText(volume.disk.format) + ",\"floppy\":" +
                 (volume.disk.floppy ? "true" : "false") + ",\"fat\":" + jsonText(volume.filesystem.fs_type == FS_FAT16 ? "FAT16" : "FAT12") +
                 ",\"boot\":" + jsonText(kind) + ",\"system\":" + jsonText(freedos ? "freedos" : msdos ? "msdos" : "") +
                 ",\"sectorSize\":" + std::to_string(volume.disk.sectorSize) + ",\"autoexec\":" + jsonText(readFile("0:/AUTOEXEC.BAT")) +
-                ",\"config\":" + jsonText(readFile("0:/CONFIG.SYS")) + ",\"entries\":[" + entries + "],\"programs\":[" + programs + "]}";
+                ",\"config\":" + jsonText(readFile("0:/CONFIG.SYS")) + ",\"entries\":[" + entries + "],\"programs\":[" + programs + "],\"batches\":[" + batches + "]}";
         return env->NewStringUTF(result.c_str());
     } catch (const std::exception& error) {
         std::string result = "{\"supported\":false,\"reason\":" + jsonText(error.what()) + "}";
         return env->NewStringUTF(result.c_str());
     }
+}
+extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_extractDosDisk(JNIEnv* env, jclass, jstring image, jstring destination) {
+    std::lock_guard<std::mutex> lock(fatMutex);
+    try {
+        const std::string target = jtext(env, destination);
+        struct stat info{};
+        require(stat(target.c_str(), &info) == 0 && S_ISDIR(info.st_mode), "DOS staging directory does not exist");
+        Volume volume(jtext(env, image), false, true);
+        require(volume.disk.floppy, "Automatic disk-set installation requires floppy images");
+        std::string entries;
+        unsigned visited = 0;
+        uint64_t exportedBytes = 0;
+        std::function<void(const std::string&, unsigned)> walk = [&](const std::string& parent, unsigned depth) {
+            require(depth <= 12, "DOS directory tree is too deep");
+            DIR folder{};
+            fatResult(f_opendir(&folder, ("0:/" + parent).c_str()), "Read source directory");
+            try {
+                while (true) {
+                    FILINFO entry{};
+                    fatResult(f_readdir(&folder, &entry), "Read source entry");
+                    if (!entry.fname[0]) break;
+                    if (!strcmp(entry.fname, ".") || !strcmp(entry.fname, "..")) continue;
+                    require(++visited <= 4096, "DOS image contains too many files");
+                    const std::string path = parent + entry.fname;
+                    bool directory = (entry.fattrib & AM_DIR) != 0;
+                    std::string host = target;
+                    if (!directory) {
+                        require(entry.fsize <= volume.disk.bytes - exportedBytes, "DOS image has inconsistent file sizes");
+                        exportedBytes += entry.fsize;
+                        std::vector<char> pattern(target.begin(), target.end());
+                        const char suffix[] = "/file-XXXXXX";
+                        pattern.insert(pattern.end(), suffix, suffix + sizeof(suffix));
+                        FIL source{};
+                        fatResult(f_open(&source, ("0:/" + path).c_str(), FA_READ), "Open source file");
+                        int output = mkstemp(pattern.data());
+                        if (output < 0) { f_close(&source); throw std::runtime_error("Cannot create staged DOS file"); }
+                        FILE* stream = fdopen(output, "wb");
+                        if (!stream) { ::close(output); f_close(&source); throw std::runtime_error("Cannot open staged DOS file"); }
+                        bool copied = true;
+                        std::array<char,65536> bytes{};
+                        while (true) {
+                            UINT count = 0;
+                            if (f_read(&source, bytes.data(), UINT(bytes.size()), &count) != FR_OK) { copied = false; break; }
+                            if (!count) break;
+                            if (fwrite(bytes.data(), 1, count, stream) != count) { copied = false; break; }
+                        }
+                        FRESULT closed = f_close(&source);
+                        if (fclose(stream)) copied = false;
+                        require(copied && closed == FR_OK, "Cannot finish staged DOS file");
+                        host = pattern.data();
+                    }
+                    if (!entries.empty()) entries += ',';
+                    entries += "{\"path\":" + jsonText(path) + ",\"host\":" + jsonText(host) + ",\"directory\":" + (directory ? "true" : "false") + ",\"size\":" + std::to_string(uint64_t(entry.fsize)) + "}";
+                    if (directory) walk(path + "/", depth + 1);
+                }
+            } catch (...) { f_closedir(&folder); throw; }
+            f_closedir(&folder);
+        };
+        walk("", 0);
+        return env->NewStringUTF(("[" + entries + "]").c_str());
+    } catch (const std::exception& error) { throwJava(env, error); return nullptr; }
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_prepareFloppy(JNIEnv* env, jclass, jstring input, jstring destination,
         jbyteArray autoexec, jbyteArray config, jobjectArray hosts, jobjectArray names, jbyteArray label) {

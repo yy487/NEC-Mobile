@@ -32,6 +32,7 @@ final class Native {
     static native int videoGeometry();
     static native String hdiInfo(String path) throws java.io.IOException;
     static native String inspectDisk(String path);
+    static native String extractDosDisk(String path, String directory) throws java.io.IOException;
     static native void prepareFloppy(String template, String output, byte[] autoexec, byte[] config,
                                      String[] driverFiles, byte[][] driverNames, byte[] label) throws java.io.IOException;
     static native byte[] dosAutoexec(String path) throws java.io.IOException;

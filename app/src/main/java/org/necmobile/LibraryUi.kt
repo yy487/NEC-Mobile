@@ -563,12 +563,12 @@ internal class LibraryUi(private val activity: MainActivity) {
         Sheet(if (defaultsOnly && platform == 98) "启动环境与盘位" else if (defaultsOnly) "默认盘位" else "启动盘位",
             { if (!launching && !activity.isWorking()) launchGame = null }) {
                 Text(game.name, style = MaterialTheme.typography.titleMedium)
-                if (platform == 98 && showBootSettings) {
-                    SettingChoice("启动环境", BootEnvironment.label(system), systems.map(BootEnvironment::label), !launching && !activity.isWorking()) { index ->
+                if (platform == 98) {
+                    SettingChoice("系统盘 / 启动环境", BootEnvironment.label(system), systems.map(BootEnvironment::label), !launching && !activity.isWorking()) { index ->
                         system = systems[index]
                         if (system != "auto" && system != "dos62") memory = "none"
                     }
-                    if (system != "existing") {
+                    if (system != "existing" && showBootSettings) {
                         if (memoryDrivers && (system == "auto" || system == "dos62")) {
                             SettingChoice("DOS 内存驱动", BootEnvironment.MEMORY_LABELS[BootEnvironment.MEMORIES.indexOf(memory).coerceAtLeast(0)], BootEnvironment.MEMORY_LABELS.toList(), !activity.isWorking()) { memory = BootEnvironment.MEMORIES[it] }
                             Text("XMS / EMS 使用 DOS 6.2 驱动，扩展内存沿用系统设置。", style = MaterialTheme.typography.bodySmall)
@@ -577,7 +577,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                         SettingChoice("游戏数据盘", game.disk(source)?.name ?: "自动选择", listOf("自动选择") + sources.map { it.name }, !activity.isWorking()) { index -> source = if (index == 0) "" else sources[index - 1].file.name; command = "" }
                         if (source.isNotEmpty()) OutlinedTextField(command, onValueChange = { command = it }, label = { Text("启动文件 · 留空自动选择，可填 DRESS/DRESS.BAT") }, enabled = !activity.isWorking(), modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { activity.prepareStartup(game, system, memory, source, command, defaultsOnly) }, enabled = system in systems && !launching && !activity.isWorking(), modifier = Modifier.fillMaxWidth()) { Text("准备启动环境") }
+                    OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { activity.prepareStartup(game, system, memory, source, command, defaultsOnly) }, enabled = system in systems && !launching && !activity.isWorking(), modifier = Modifier.fillMaxWidth()) { Text(if (system == "existing") "使用现有盘位" else "准备系统盘 / 游戏硬盘") }
                     if (game.startupHint.isNotEmpty()) Text(game.startupHint, style = MaterialTheme.typography.bodySmall)
                 }
                 MediaPicker("软驱 A", label(game, media.floppyA), floppies, !launching && !activity.isWorking()) { selected ->
@@ -609,7 +609,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                     }
                     Text("A、B 为模拟软驱槽，DOS 盘符由游戏系统分配。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { showBootSettings = !showBootSettings }, enabled = !launching && !activity.isWorking()) {
-                        Text(if (showBootSettings) "收起启动环境设置" else "启动环境设置")
+                        Text(if (showBootSettings) "收起高级启动设置" else "高级启动设置")
                     }
                 }
                 if (!defaultsOnly) Row(verticalAlignment = Alignment.CenterVertically) {
