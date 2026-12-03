@@ -3,6 +3,9 @@
 #include "../snapshot_meta.h"
 #include "libretro.h"
 #include <dlfcn.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <unistd.h>
 #include <fcntl.h>
 #include <array>
@@ -238,12 +241,17 @@ static bool openCore(const char* directory, const char* disk, const char* second
     pixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
     if (chdir(directory)) return false;
 #if defined(__APPLE__)
-    Dl_info image{};
-    if (!dladdr(reinterpret_cast<const void*>(&openCore), &image) || !image.dli_fname) return false;
-    std::string binary(image.dli_fname);
-    auto framework = binary.find_last_of('/');
-    auto parent = binary.find_last_of('/', framework - 1);
-    std::string corePath = binary.substr(0, parent) + "/np2kai.framework/np2kai";
+    // XCTest can load the adapter from build products. The engine ships inside the app.
+    uint32_t length = 0;
+    _NSGetExecutablePath(nullptr, &length);
+    std::vector<char> executable(length);
+    if (!length || _NSGetExecutablePath(executable.data(), &length)) {
+        host.message("Cannot locate the application executable"); return false;
+    }
+    std::string corePath(executable.data());
+    auto parent = corePath.find_last_of('/');
+    if (parent == std::string::npos) { host.message("Cannot locate the application bundle"); return false; }
+    corePath.replace(parent + 1, std::string::npos, "Frameworks/np2kai.framework/np2kai");
     library = dlopen(corePath.c_str(), RTLD_NOW | RTLD_LOCAL);
 #else
     library = dlopen("libnp2kai.so", RTLD_NOW | RTLD_LOCAL);
