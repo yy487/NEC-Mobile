@@ -101,9 +101,15 @@ struct GameImportNameView: View {
         NavigationView { Form {
             Text("已选择 \(request.urls.count) 个文件").foregroundColor(.secondary)
             ForEach(request.urls, id: \.self) { Text($0.lastPathComponent).font(.caption).foregroundColor(.secondary) }
-            Toggle("手动填写游戏名",isOn:$manual)
-            if manual {TextField("游戏名称",text:$name).accessibilityIdentifier("library.importName")}
-            else {Text(suggested).accessibilityIdentifier("library.suggestedName")}
+            Section("游戏名称") {
+                if manual {
+                    TextField("游戏名称",text:$name).accessibilityIdentifier("library.importName")
+                    Button("使用来源名称"){manual=false}
+                } else {
+                    Text(suggested).accessibilityIdentifier("library.suggestedName")
+                    Button("手动填写游戏名"){manual=true}.accessibilityIdentifier("library.useManualName")
+                }
+            }
             Button("添加到游戏库") { submit(manual ? name : suggested) }.accessibilityIdentifier("library.confirmImport")
                 .disabled(manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80))
         }.navigationTitle("添加游戏").toolbar { Button("取消", action: cancel) } }.navigationViewStyle(.stack)

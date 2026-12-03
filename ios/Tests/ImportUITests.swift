@@ -82,22 +82,18 @@ final class ImportUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 5)); button.tap()
         XCTAssertTrue(app.buttons["state.slot.1"].waitForExistence(timeout: 5))
     }
-    func testImportAndPresentationFlow() {
+    private func launch(_ platform:String) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "org.necmobile.ios")
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "--import-ui-fixtures"]
         app.launch()
         if app.alerts["第一次使用 NEC Mobile？"].waitForExistence(timeout:3) {app.buttons["开始引导"].tap();app.buttons["下一步"].tap();app.buttons["关闭"].tap()}
         app.tabBars.buttons["游戏库"].tap()
-        XCTAssertTrue(app.buttons["PC-88"].waitForExistence(timeout: 10)); app.buttons["PC-88"].tap()
-        openPicker(app); record(app, "document-picker"); cancelPicker(app)
-        openPicker(app); choose(app, "UI-Disks")
-        XCTAssertTrue(app.buttons["library.confirmImport"].waitForExistence(timeout: 15), app.debugDescription); record(app, "import-name")
-        app.switches["手动填写游戏名"].tap()
-        let field=app.textFields["library.importName"];XCTAssertTrue(field.waitForExistence(timeout:5));field.tap();field.typeText(" Custom")
-        app.buttons["取消"].tap()
-        openPicker(app,"选择单张磁盘镜像"); choose(app, "UI-Disks"); addSelected(app, "UI-Disks")
-        record(app, "disk-imported")
+        XCTAssertTrue(app.buttons[platform].waitForExistence(timeout:10));app.buttons[platform].tap()
+        return app
+    }
+    func testMultiDiskAndInvalidInput() {
+        let app=launch("PC-88")
         openPicker(app)
         for name in ["UI-Disks","UI-Second"] {
             let row=findFixture(app,name)
@@ -107,20 +103,34 @@ final class ImportUITests: XCTestCase {
         if open.exists && open.isEnabled {open.tap()} else {app.buttons["Add"].firstMatch.tap()}
         XCTAssertTrue(app.staticTexts["已选择 2 个文件"].waitForExistence(timeout:15))
         addSelected(app,"ImportUI")
-        openPicker(app, "游戏 ZIP"); choose(app, "UI-Archive"); addSelected(app, "UI-Archive")
-        openPicker(app, "游戏文件夹"); choose(app, "UIFolder", folder: true); addSelected(app, "UIFolder")
+        app.staticTexts["ImportUI"].firstMatch.tap()
+        if !app.staticTexts["UI-Disks.d88"].firstMatch.isHittable {app.swipeUp()}
+        XCTAssertTrue(app.staticTexts["UI-Disks.d88"].firstMatch.exists)
+        if !app.staticTexts["UI-Second.d88"].firstMatch.isHittable {app.swipeUp()}
+        XCTAssertTrue(app.staticTexts["UI-Second.d88"].firstMatch.exists)
+        app.navigationBars.buttons.element(boundBy:0).tap()
         openPicker(app); choose(app, "UI-Bad")
         XCTAssertTrue(app.buttons["library.confirmImport"].waitForExistence(timeout: 15)); app.buttons["library.confirmImport"].tap()
         XCTAssertTrue(app.alerts["操作未完成"].waitForExistence(timeout: 15)); record(app, "import-error"); app.buttons["知道了"].tap()
-
-        app.staticTexts["UI-Disks"].firstMatch.tap()
+        openPicker(app);record(app,"document-picker");cancelPicker(app)
+    }
+    func testManualNameAndSession() {
+        let app=launch("PC-88")
+        openPicker(app,"选择单张磁盘镜像");choose(app,"UI-Disks")
+        let manual=app.buttons["library.useManualName"];XCTAssertTrue(manual.waitForExistence(timeout:15));manual.tap()
+        let field=app.textFields["library.importName"]
+        XCTAssertTrue(field.waitForExistence(timeout:8),app.debugDescription)
+        field.tap();field.typeText(" Custom");let title=field.value as? String ?? ""
+        XCTAssertTrue(title.contains("Custom"));record(app,"manual-name")
+        app.buttons["library.confirmImport"].tap()
+        let game=app.staticTexts[title].firstMatch;XCTAssertTrue(game.waitForExistence(timeout:20));game.tap()
         let remove = app.buttons["移除游戏"]
         if !remove.isHittable { app.swipeUp() }; if !remove.isHittable { app.swipeUp() }
         remove.tap(); XCTAssertTrue(app.alerts["移除游戏？"].waitForExistence(timeout: 5)); app.alerts.buttons["取消"].tap()
         app.buttons["修复磁盘名称编码"].tap()
         XCTAssertTrue(app.buttons["关闭"].waitForExistence(timeout: 5)); app.buttons["关闭"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["启动 UI-Disks"].tap()
+        app.buttons["启动 "+title].tap()
         states(app); app.buttons["state.slot.1"].tap(); app.buttons["保存当前进度"].tap()
         states(app); app.buttons["state.slot.1"].tap(); app.buttons["编辑存档备注"].tap()
         let note=app.textFields.firstMatch
@@ -136,31 +146,35 @@ final class ImportUITests: XCTestCase {
         let exit = app.buttons["保存并退出"]
         XCTAssertTrue(exit.waitForExistence(timeout: 5)); exit.tap()
         XCTAssertTrue(app.buttons["library.addGame"].waitForExistence(timeout: 20))
-
-        app.buttons["PC-98"].tap()
+    }
+    func testSingleNFDAndStorage() {
+        let app=launch("PC-98")
         openPicker(app,"选择单张磁盘镜像"); choose(app,"UI-NFD");addSelected(app,"UI-NFD")
         app.buttons["启动 UI-NFD"].tap();ready(app)
         XCTAssertFalse(app.alerts["操作未完成"].exists);record(app,"pc98-nfd-opened")
+        app.buttons["展开工具栏"].tap();app.buttons["快存"].tap();ready(app)
         app.buttons["展开工具栏"].tap();app.buttons["菜单"].tap();app.buttons["退出游戏"].tap();app.buttons["保存并退出"].tap()
         XCTAssertTrue(app.buttons["library.addGame"].waitForExistence(timeout:30))
-        openPicker(app, "DOS 游戏目录"); choose(app, "UIDOS", folder: true)
-        XCTAssertTrue(app.buttons["dos.commit"].waitForExistence(timeout: 20)); record(app, "dos-wizard"); app.buttons["取消"].tap()
-        openPicker(app, "DOS 游戏目录"); choose(app, "UIDOS", folder: true)
-        XCTAssertTrue(app.buttons["dos.commit"].waitForExistence(timeout: 20))
-        let commit = app.buttons["dos.commit"]
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: commit)], timeout: 20), .completed)
-        commit.tap(); XCTAssertTrue(app.staticTexts["UIDOS"].firstMatch.waitForExistence(timeout: 30)); record(app, "dos-imported")
         app.tabBars.buttons["存储清理"].tap()
         let disks=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "游戏磁盘")).firstMatch
         XCTAssertTrue(disks.waitForExistence(timeout:10));disks.tap();record(app,"storage-disks")
         app.navigationBars.buttons.element(boundBy:0).tap()
-        let compress=app.buttons["深度压缩已有存档"];XCTAssertTrue(compress.waitForExistence(timeout:10));if !compress.isHittable {app.swipeUp()};compress.tap()
+        let compress=app.buttons["深度压缩已有存档"];if !compress.isHittable {app.swipeUp()};XCTAssertTrue(compress.waitForExistence(timeout:10));compress.tap();app.swipeDown()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "压缩完成")).firstMatch.waitForExistence(timeout:30))
         let clean=app.buttons["清理列出的残留"]
-        if !clean.isHittable { app.swipeUp() };clean.tap();app.alerts.buttons["清理"].tap()
+        if !clean.isHittable { app.swipeUp() };clean.tap();app.alerts.buttons["清理"].tap();app.swipeDown()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已释放")).firstMatch.waitForExistence(timeout:10))
         XCTAssertFalse(clean.exists);record(app,"storage-cleaned")
         app.tabBars.buttons["最近更新"].tap();XCTAssertTrue(app.switches["联网时自动检查"].waitForExistence(timeout:10))
-        app.terminate()
+    }
+    func testFolderZIPAndDOSImport() {
+        let app=launch("PC-88")
+        openPicker(app,"游戏文件夹");choose(app,"UIFolder",folder:true);addSelected(app,"UIFolder");record(app,"folder-imported")
+        openPicker(app,"游戏 ZIP");choose(app,"UI-Archive");addSelected(app,"UI-Archive")
+        app.buttons["PC-98"].tap()
+        openPicker(app,"DOS 游戏目录");choose(app,"UIDOS",folder:true)
+        let commit=app.buttons["dos.commit"];XCTAssertTrue(commit.waitForExistence(timeout:20))
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"enabled == true"),object:commit)],timeout:20),.completed)
+        record(app,"dos-wizard");commit.tap();XCTAssertTrue(app.staticTexts["UIDOS"].firstMatch.waitForExistence(timeout:30));record(app,"dos-imported")
     }
 }

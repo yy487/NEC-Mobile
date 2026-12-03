@@ -199,8 +199,13 @@ struct DOSWizard: View {
     var body: some View {
         NavigationView { Form {
             Section("建立 DOS 游戏硬盘") {
-                Toggle("手动填写游戏名",isOn:$manualName)
-                if manualName {TextField("游戏名称", text: $name).accessibilityIdentifier("dos.name")} else {Text(String(draft.name.prefix(80)))}
+                if manualName {
+                    TextField("游戏名称", text: $name).accessibilityIdentifier("dos.name")
+                    Button("使用来源名称"){manualName=false}
+                } else {
+                    Text(String(draft.name.prefix(80)))
+                    Button("手动填写游戏名"){manualName=true}
+                }
                 Picker("系统模板", selection: $templateID) { ForEach(templates) { Text($0.name).tag($0.id) } }.onChange(of: templateID) { _ in drive = selected?.drive ?? "A:"; initialization = selected?.autoexec ?? "" }
                 Picker("启动文件", selection: $entry) { ForEach(draft.programs, id: \.self) { Text($0).tag($0) } }.onChange(of: entry) { working = ($0 as NSString).deletingLastPathComponent }
                 DisclosureGroup("高级启动设置") { TextField("工作目录", text: $working).autocapitalization(.none); Picker("DOS 盘符", selection: $drive) { ForEach(["A:", "B:", "C:", "D:", "E:", "F:"], id: \.self) { Text($0).tag($0) } }; TextEditor(text: $initialization).frame(minHeight: 120) }
