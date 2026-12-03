@@ -44,18 +44,26 @@ struct GameImportNameView: View {
     let submit: (String) -> Void
     let cancel: () -> Void
     @State private var name: String
+    @State private var manual=false
+    let suggested:String
     init(request: GameImportRequest, submit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
         self.request = request; self.submit = submit; self.cancel = cancel
-        _name = State(initialValue: request.urls.first?.deletingPathExtension().lastPathComponent ?? "")
+        let first=request.urls.first
+        let parent=first?.deletingLastPathComponent()
+        let folder=first?.hasDirectoryPath == true
+        let common=request.urls.count>1 && request.urls.allSatisfy{$0.deletingLastPathComponent()==parent}
+        let title=folder ? first?.lastPathComponent : common ? parent?.lastPathComponent : first?.deletingPathExtension().lastPathComponent
+        suggested=String((title?.isEmpty==false ? title! : "游戏").prefix(80));_name=State(initialValue:suggested)
     }
     var body: some View {
         NavigationView { Form {
             Text("已选择 \(request.urls.count) 个文件").foregroundColor(.secondary)
             ForEach(request.urls, id: \.self) { Text($0.lastPathComponent).font(.caption).foregroundColor(.secondary) }
-            TextField("游戏名称", text: $name)
-            Text("名称需为 1–80 个字符").font(.caption).foregroundColor(.secondary)
-            Button("添加到游戏库") { submit(name) }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)
+            Toggle("手动填写游戏名",isOn:$manual)
+            if manual {TextField("游戏名称",text:$name).accessibilityIdentifier("library.importName")}
+            else {Text(suggested).accessibilityIdentifier("library.suggestedName")}
+            Button("添加到游戏库") { submit(manual ? name : suggested) }.accessibilityIdentifier("library.confirmImport")
+                .disabled(manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80))
         }.navigationTitle("添加游戏").toolbar { Button("取消", action: cancel) } }.navigationViewStyle(.stack)
     }
 }
@@ -73,7 +81,12 @@ struct DocumentPicker: UIViewControllerRepresentable {
     var types: [UTType]; var multiple: Bool; var complete: ([URL]) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(complete) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false); picker.allowsMultipleSelection = multiple; picker.delegate = context.coordinator
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false); picker.allowsMultipleSelection = multiple; picker.delegate = context.coordinator; picker.view.accessibilityIdentifier = "library.documentPicker"
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures") {
+            picker.directoryURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportUI", isDirectory: true)
+        }
+#endif
         return picker
     }
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
@@ -98,7 +111,14 @@ struct DocumentPicker: UIViewControllerRepresentable {
     var body: some Scene {
         WindowGroup {
             RootView(store: store).preferredColorScheme(.dark).tint(necAccent)
-                .onChange(of: phase) { store.player?.foreground = $0 == .active }
+                .onChange(of: phase) { state in
+                    store.player?.foreground = state == .active
+                    if state == .active {Task{_ = await ReleaseUpdates.shared.check()}}
+                    if state == .background {ReleaseUpdates.shared.schedule()}
+                }
+#if NEC_FLOW_CHECK
+                .task { if ProcessInfo.processInfo.arguments.contains("--smoke-test") { IOSSmoke.start(store) } }
+#endif
         }
     }
 }
@@ -112,6 +132,8 @@ struct RootView: View {
     @State private var filter98 = 0
     @State private var resume: Game?
     @State private var tab = 0
+    @AppStorage("guideSeen") private var guideSeen=false
+    @State private var showGuide=false
     private func choose(_ purpose: ImportPurpose, types: [UTType], multiple: Bool = false) {
         guard !store.busy && !presentation.presenting else { return }
         presentation.show(.picker(ImportRequest(purpose: purpose, types: types, multiple: multiple, platform: store.platform)))
@@ -138,18 +160,23 @@ struct RootView: View {
                 }.background(necBackground).navigationTitle("NEC Mobile").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         Menu {
-                            Button("选择多张磁盘镜像") { choose(.games, types: [.data], multiple: true) }
-                            Button("游戏文件夹") { choose(.games, types: [.folder]) }
-                            Button("游戏 ZIP") { choose(.games, types: [.zip]) }
-                            if store.platform == 98 { Button("DOS 游戏目录") { choose(.dos, types: [.folder]) }; Button("DOS 游戏 ZIP") { choose(.dos, types: [.zip]) } }
+                            Button("选择多张磁盘镜像") { choose(.games, types: [.data], multiple: true) }.accessibilityIdentifier("library.importImages")
+                            Button("游戏文件夹") { choose(.games, types: [.folder]) }.accessibilityIdentifier("library.importFolder")
+                            Button("游戏 ZIP") { choose(.games, types: [.zip]) }.accessibilityIdentifier("library.importZip")
+                            if store.platform == 98 { Button("DOS 游戏目录") { choose(.dos, types: [.folder]) }.accessibilityIdentifier("library.importDOS"); Button("DOS 游戏 ZIP") { choose(.dos, types: [.zip]) } }
                         } label: { Label("添加游戏", systemImage: "plus") }
-                            .disabled(store.busy)
+                            .accessibilityIdentifier("library.addGame").disabled(store.busy)
                     }
             }.navigationViewStyle(.stack).id(store.platform).tabItem { Label("游戏库", systemImage: "books.vertical") }.tag(0)
             NavigationView { UpdatesView() }.navigationViewStyle(.stack).tabItem { Label("最近更新", systemImage: "book") }.tag(1)
-            NavigationView { PlatformSettingsView(store: store, choose: choose) }.navigationViewStyle(.stack).tabItem { Label("设置", systemImage: "gearshape") }.tag(2)
+            NavigationView { StorageView(store: store) }.navigationViewStyle(.stack).tabItem { Label("存储清理", systemImage:"internaldrive") }.tag(2)
+            NavigationView { PlatformSettingsView(store: store, choose: choose) }.navigationViewStyle(.stack).tabItem { Label("设置", systemImage: "gearshape") }.tag(3)
         }
         .disabled(store.busy && store.player == nil)
+        .alert("第一次使用 NEC Mobile？",isPresented:Binding(get:{!guideSeen},set:{if !$0 {guideSeen=true}})){
+            Button("开始引导"){guideSeen=true;tab=3;showGuide=true};Button("跳过"){guideSeen=true}
+        } message:{Text("用四步了解导入、换盘、操作与存档。以后可在设置中重新查看。")}
+        .sheet(isPresented:$showGuide){ NavigationView{GuideView().toolbar{Button("关闭"){showGuide=false}}}.navigationViewStyle(.stack) }
         .sheet(item: $presentation.sheet, onDismiss: presentation.didDismiss) { active in
             sheetContent(active).disabled(store.busy).interactiveDismissDisabled(store.busy)
                 .alert("操作未完成", isPresented: errorPresented(inSheet: true)) { Button("知道了") { store.error = nil } } message: { Text(store.error ?? "") }
@@ -248,6 +275,7 @@ struct UpdatesView: View {
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 20) {
             Text("当前版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").foregroundColor(.secondary)
+            ReleaseControls()
             ForEach(sections, id: \.0) { title, text in VStack(alignment: .leading, spacing: 10) { Text(title).foregroundColor(necAccent).font(.headline); Text(.init(text)).frame(maxWidth: .infinity, alignment: .leading).padding(16).background(necSurface).cornerRadius(15) } }
         }.padding(20) }.background(necBackground).navigationTitle("最近更新")
     }

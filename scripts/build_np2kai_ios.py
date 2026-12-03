@@ -20,6 +20,7 @@ subprocess.run(['rsync', '-a', '--delete', '--exclude=.git', '--exclude=*.o',
                 str(ROOT / 'third_party/np2kai-source') + '/', str(source) + '/'], check=True)
 (workspace / 'native').mkdir(parents=True, exist_ok=True)
 shutil.copy2(ROOT / 'native/rhythm_wav.h', workspace / 'native/rhythm_wav.h')
+shutil.copy2(ROOT / 'native/memory_region.h', workspace / 'native/memory_region.h')
 framework = args.output.resolve()
 framework.mkdir(parents=True, exist_ok=True)
 target = args.arch + '-apple-ios15.0' + ('-simulator' if args.sdk == 'iphonesimulator' else '')

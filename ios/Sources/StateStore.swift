@@ -3,7 +3,7 @@ import Foundation
 struct StateNeedsRestart: Error {}
 struct StateInfo { var mode: Int; var configuration: [String: String]; var first: String; var firstIndex: Int; var second: String; var secondIndex: Int }
 final class StateStore {
-    static let slots = [1, 2, 3, 4, 5, 6, 7, 0]
+    static let slots = [1, 2, 3, 4, 5, 6, 7, 0, 8]
     let gameDirectory: URL
     var root: URL { gameDirectory.appendingPathComponent("states", isDirectory: true) }
     init(_ directory: URL) { gameDirectory = directory }
@@ -19,9 +19,9 @@ final class StateStore {
         guard fileManager.fileExists(atPath: path.path) else { throw NECError(message: "存档文件缺失") }; return path
     }
     func hasAuto() -> Bool { fileManager.fileExists(atPath: pointer(0).path) }
-    static func title(_ slot: Int) -> String { slot == 0 ? "上次会话" : slot == 7 ? "快速存档" : "槽 \(slot)" }
+    static func title(_ slot: Int) -> String { slot == 0 ? "上次会话" : slot == 7 ? "快速存档" : slot == 8 ? "切换前进度" : "槽 \(slot)" }
     func label(_ slot: Int) -> String {
-        do { guard let value = try record(slot) else { return Self.title(slot) + " · 空" }; return Self.title(slot) + " · " + value.date.formatted(date: .numeric, time: .shortened) }
+        do { guard let value = try record(slot) else { return Self.title(slot) + " · 空" }; return Self.title(slot) + " · " + value.date.formatted(date: .numeric, time: .shortened) + (value.note.map { "\n" + $0 } ?? "") }
         catch { return Self.title(slot) + " · 无法读取" }
     }
     func save(_ slot: Int) throws {
@@ -34,6 +34,13 @@ final class StateStore {
         } catch { try? fileManager.removeItem(at: fresh); throw error }
         if let old = old { try? fileManager.removeItem(at: old) }
         prune()
+    }
+    func setNote(_ text: String, slot: Int, folder: String) throws {
+        guard var value = try record(slot), value.folder == folder else { throw NECError(message:"存档已改变，请重新打开此槽") }
+        let note = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard note.count <= 120 else { throw NECError(message:"备注最多 120 个字符") }
+        value.note = note.isEmpty ? nil : note
+        try atomicJSON(value,to:pointer(slot))
     }
     func load(_ slot: Int) throws {
         let selected = try folder(slot)
@@ -53,18 +60,26 @@ final class StateStore {
         let directory = try? folder(slot); if fileManager.fileExists(atPath: pointer(slot).path) { try fileManager.removeItem(at: pointer(slot)) }
         if let directory = directory { try fileManager.removeItem(at: directory) }; prune()
     }
-    func compress(_ directory: URL) throws {
+    func compress(_ directory: URL, deep: Bool = false) throws {
         let raw = directory.appendingPathComponent("machine.bin"); guard fileManager.fileExists(atPath: raw.path) else { return }
         let packed = directory.appendingPathComponent("machine.bin.gz"), pending = directory.appendingPathComponent("pack-" + UUID().uuidString + ".pending")
         defer { try? fileManager.removeItem(at: pending) }
-        try checked(NECBridge.gzip(raw.path, target: pending.path))
+        try checked(deep ? NECBridge.compactRaw(raw.path,target:pending.path) : NECBridge.gzip(raw.path, target: pending.path))
         if fileManager.fileExists(atPath: packed.path) { _ = try fileManager.replaceItemAt(packed, withItemAt: pending) }
         else { try fileManager.moveItem(at: pending, to: packed) }
         try fileManager.removeItem(at: raw)
     }
     func compact() throws -> Int64 {
         let before = byteSize(root)
-        for slot in Self.slots { if let directory = try? folder(slot) { try compress(directory) } }
+        for slot in Self.slots where try record(slot) != nil {
+            let saved = try folder(slot), packed = saved.appendingPathComponent("machine.bin.gz")
+            if fileManager.fileExists(atPath:packed.path) {
+                let pending=saved.appendingPathComponent("pack-"+UUID().uuidString+".pending")
+                defer { try? fileManager.removeItem(at:pending) }
+                try checked(NECBridge.repack(packed.path,target:pending.path))
+                if byteSize(pending) < byteSize(packed) { _ = try fileManager.replaceItemAt(packed,withItemAt:pending) }
+            } else { try compress(saved,deep:true) }
+        }
         return max(0, before - byteSize(root))
     }
     func prune() {

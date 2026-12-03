@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 @interface NECBridge (Archive)
 + (NSString *)gzip:(NSString *)source target:(NSString *)target;
++ (NSString *)compactRaw:(NSString *)source target:(NSString *)target;
++ (NSString *)repack:(NSString *)source target:(NSString *)target;
 + (NSString *)gunzip:(NSString *)source target:(NSString *)target;
 + (NSString *)extractZip:(NSString *)source target:(NSString *)target;
 @end

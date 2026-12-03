@@ -5,20 +5,36 @@ struct StateSlotsView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var selected = 1
     @State private var overwrite = false
+    @State private var editNote = false
+    @State private var note = ""
+    @State private var snapshotID = ""
     private var slots: StateStore { StateStore(session.store.files.directory(session.game)) }
     var body: some View {
         ScrollView { LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            ForEach(StateStore.slots, id: \.self) { slot in
+            ForEach(StateStore.slots.filter { $0 != 8 || fileManager.fileExists(atPath: slots.pointer(8).path) }, id: \.self) { slot in
                 let occupied = fileManager.fileExists(atPath: slots.pointer(slot).path)
                 Menu {
                     Button("保存当前进度") { selected = slot; if occupied { overwrite = true } else { session.state(slot, load: false) } }
                     Button("读取此槽") { session.state(slot, load: true) }.disabled(!occupied)
+                    Button("编辑存档备注") {
+                        do { if let saved = try slots.record(slot) { selected=slot; snapshotID=saved.folder; note=saved.note ?? ""; editNote=true } }
+                        catch { session.error=error.localizedDescription }
+                    }.disabled(!occupied)
                     Button("删除此槽", role: .destructive) { session.removeState(slot) }.disabled(!occupied)
-                } label: { Text(slots.label(slot)).font(.caption).frame(maxWidth: .infinity, minHeight: 64).padding(6).background(necSurface).cornerRadius(12) }
+                } label: { Text(slots.label(slot)).font(.caption).frame(maxWidth: .infinity, minHeight: 64).padding(6).background(necSurface).cornerRadius(12) }.accessibilityIdentifier("state.slot.\(slot)")
                     
             }
         }.padding() }.navigationTitle("即时存档 / 读档")
             .disabled(session.busy || library.busy)
+            .sheet(isPresented:$editNote) {
+                NavigationView { Form { TextField("例如：第二章选项前",text:$note)
+                    Button("保存备注") {
+                        let text=note, id=snapshotID, slot=selected, storage=slots
+                        editNote=false
+                        library.perform("保存备注…",operation:{ try storage.setNote(text,slot:slot,folder:id) }) { _ in session.objectWillChange.send() }
+                    }.disabled(note.count>120)
+                }.navigationTitle("存档备注").toolbar{Button("取消"){editNote=false}} }.navigationViewStyle(.stack)
+            }
             .alert("覆盖存档？", isPresented: $overwrite) { Button("保存") { session.state(selected, load: false) }; Button("取消", role: .cancel) {} } message: { Text("将用当前进度替换这个槽。") }
     }
 }

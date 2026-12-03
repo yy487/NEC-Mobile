@@ -1,5 +1,7 @@
 name: iOS build
 on:
+  push:
+    branches: [ios-port]
   workflow_dispatch:
     inputs:
       device_only:
@@ -13,10 +15,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios-ci]')
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -34,9 +39,29 @@ jobs:
           name: NEC-Mobile-iOS-device
           path: release/NEC-Mobile-iOS-unsigned.ipa
           retention-days: 14
+      - name: Prepare existing simulator fixtures and driver
+        if: ${{ !inputs.device_only }}
+        run: |
+          mkdir -p work/ios-qa
+          git show 189584d:ios/Sources/Smoke.swift > work/ios-qa/Smoke.swift
+          git show 189584d:scripts/smoke_ios.py > scripts/smoke_ios.py
       - name: Build simulator app
         if: ${{ !inputs.device_only }}
         run: python3 scripts/build_ios.py --simulator
+      - name: Exercise import, play, input, states, background recovery and storage
+        if: ${{ !inputs.device_only }}
+        run: python3 scripts/smoke_ios.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !inputs.device_only
+        with:
+          name: iOS-playthrough
+          path: |
+            work/ios-smoke.log
+            work/ios-runtime.log
+            work/ios-import-ui.log
+            work/ios-import-ui/
+            work/ios-smoke/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: success() && !inputs.device_only
         with:

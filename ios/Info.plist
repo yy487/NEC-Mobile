@@ -9,6 +9,8 @@
     <key>CFBundleShortVersionString</key><string>0.26.9</string>
     <key>CFBundleVersion</key><string>18</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>UIBackgroundModes</key><array><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.necmobile.ios.release-check</string></array>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>

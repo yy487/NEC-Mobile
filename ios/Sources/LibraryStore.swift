@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class LibraryFiles {
     let root: URL
     let schema: OptionSchema
-    static let supported98 = ["d88", "88d", "fdi", "hdi", "nhd", "hdd", "thd", "xdf", "hdm"]
+    static let supported98 = ["d88", "88d", "d98", "98d", "nfd", "fdi", "hdi", "nhd", "hdd", "thd", "xdf", "hdm"]
     static let supported88 = ["d88", "88d"]
     init() throws {
         root = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("NECMobile", isDirectory: true)
@@ -226,14 +226,17 @@ final class LibraryFiles {
     }
     func restored(_ game: Game, slot: Int) throws -> Game {
         var result = game; let saved = try StateStore(directory(game)).info(slot); result.mode = saved.mode
-        let keys = Set((schema.platforms[String(game.platform)] ?? []).map(\.key)); result.options = saved.configuration.filter { keys.contains($0.key) }
+        guard (saved.configuration["firmware_revision"] ?? "") == game.firmwareRevision else { throw NECError(message:"此档的固件版本与当前游戏不同") }
+        for option in schema.platforms[String(game.platform)] ?? [] where ![2,5,6].contains(option.group) && !option.key.hasPrefix("startup_") && option.key != "midi_volume" {
+            result.options[option.key] = saved.configuration[option.key]
+        }
         func ref(_ path: String, _ index: Int) throws -> DiskRef? {
             guard !path.isEmpty else { return nil }; let name = (path as NSString).lastPathComponent
             guard game.media.contains(where: { $0.file == name }) else { throw NECError(message: "即时档引用的磁盘已移除") }; return DiskRef(file: name, index: index)
         }
         result.floppyA = try ref(saved.first, saved.firstIndex); result.floppyB = try ref(saved.second, saved.secondIndex)
         result.hardDisk = try ref(saved.configuration["host_hard_disk"] ?? "", 0); result.bootDevice = saved.configuration["startup_boot_device"] ?? "auto"
-        result.font = saved.configuration["startup_font"] ?? game.font; result.firmwareRevision = saved.configuration["firmware_revision"] ?? ""; return result
+        return result
     }
     func importResource(_ source: URL, platform: Int, game: Game? = nil) throws {
         let name = source.lastPathComponent.lowercased(), ext = source.pathExtension.lowercased()

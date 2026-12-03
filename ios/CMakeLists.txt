@@ -24,7 +24,7 @@ target_compile_features(pc98 PRIVATE cxx_std_17)
 file(GLOB SWIFT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/Sources/*.swift)
 file(GLOB BRIDGE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/Native/*.mm)
 add_executable(NECMobile MACOSX_BUNDLE ${SWIFT_SOURCES} ${BRIDGE_SOURCES}
-    ${REPO}/native/host.cpp ${REPO}/native/midi_synth.cpp ${REPO}/native/dos_disk.cpp
+    ${REPO}/native/host.cpp ${REPO}/native/memory_editor.cpp ${REPO}/native/midi_synth.cpp ${REPO}/native/dos_disk.cpp
     ${REPO}/third_party/fatfs/ff.c)
 target_include_directories(NECMobile PRIVATE Native ${REPO}/native ${REPO}/third_party/fatfs)
 target_compile_options(NECMobile PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
@@ -44,3 +44,19 @@ set_target_properties(NECMobile PROPERTIES
     XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY FALSE)
 add_custom_command(TARGET NECMobile POST_BUILD
     COMMAND ${Python3_EXECUTABLE} ${REPO}/scripts/prepare_ios_assets.py --app "$<TARGET_BUNDLE_DIR:NECMobile>")
+if(NEC_SDK STREQUAL "iphonesimulator" AND EXISTS "${REPO}/work/ios-qa/Smoke.swift")
+    target_sources(NECMobile PRIVATE "${REPO}/work/ios-qa/Smoke.swift")
+    target_compile_options(NECMobile PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-DNEC_FLOW_CHECK>")
+    find_package(XCTest REQUIRED)
+    xctest_add_bundle(NECMobileImportUITests NECMobile Tests/ImportUITests.swift)
+    set_target_properties(NECMobileImportUITests PROPERTIES
+        XCODE_PRODUCT_TYPE com.apple.product-type.bundle.ui-testing
+        XCODE_ATTRIBUTE_TEST_HOST ""
+        XCODE_ATTRIBUTE_BUNDLE_LOADER ""
+        XCODE_ATTRIBUTE_TEST_TARGET_NAME NECMobile
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER org.necmobile.ios.import-tests
+        XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES
+        XCODE_ATTRIBUTE_SWIFT_VERSION 5.0)
+    set_target_properties(NECMobile PROPERTIES XCODE_GENERATE_SCHEME TRUE
+        XCODE_SCHEME_TEST_CONFIGURATION Release)
+endif()

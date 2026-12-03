@@ -20,6 +20,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include "memory_editor.h"
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -73,9 +74,9 @@ bool midiReceived=false, midiAudible=false;
 constexpr size_t audioCapacity = 32768;
 std::array<int16_t, audioCapacity * 2> audioBuffer{};
 std::atomic<uint64_t> audioRead{0}, audioWrite{0};
-struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; };
+struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; std::vector<int64_t> numbers; };
 std::deque<Command> commands;
-enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState };
+enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit };
 
 void message(const char* text) {
     if (!text) return;
@@ -204,15 +205,18 @@ void audio(const int16_t* samples, size_t frames, unsigned rate) {
     }
     audioWrite.store(write + count, std::memory_order_release);
 }
-void video(const uint32_t* pixels, unsigned width, unsigned height) {
-    if (!width || !height || width > 2048 || height > 2048) return;
+bool wantVideo(unsigned width, unsigned height) {
+    if (!width || !height || width > 2048 || height > 2048) return false;
     videoGeometry.store((width << 16) | height);
     if (!frameReceived.exchange(true)) message("Running");
     if (fullSpeed) {
         auto now = std::chrono::steady_clock::now();
-        if (now - lastVideo < std::chrono::microseconds(16667)) return;
+        if (now - lastVideo < std::chrono::microseconds(16667)) return false;
         lastVideo = now;
     }
+    return true;
+}
+void video(const uint32_t* pixels, unsigned width, unsigned height) {
 #if defined(__ANDROID__)
     std::lock_guard<std::mutex> lock(windowMutex);
     if (!window) return;
@@ -264,7 +268,18 @@ void run(int platform, std::string directory, std::string disk, std::string seco
     std::string initialFloppyA = hardDiskPath.empty() ? disk : "";
     std::string initialFloppyB = secondDisk;
     MachineConfig configuration;
+    MemoryEditor editor([&] {
+        if (!core || !core->memory) return std::vector<NecMemoryRegion>{};
+        size_t count = core->memory(nullptr, 0);
+        if (count > 1024) throw std::runtime_error("内存区域数量无效");
+        std::vector<NecMemoryRegion> regions(count);
+        if (count && core->memory(regions.data(), count) != count) throw std::runtime_error("内存区域已改变，请重新打开修改器");
+        return regions;
+    });
     auto requestEdge = [](std::deque<bool>& edges, bool current, bool requested) {
+        if ((edges.empty() ? current : edges.back()) == requested) return;
+        // Keep at most one pending tap; old taps must not play back after the finger stops.
+        if (edges.size() >= 2) edges.clear();
         if ((edges.empty() ? current : edges.back()) != requested) edges.push_back(requested);
     };
     auto sampleEdge = [](std::deque<bool>& edges, unsigned& hold, bool current, unsigned pressFrames, unsigned releaseFrames) {
@@ -304,11 +319,13 @@ void run(int platform, std::string directory, std::string disk, std::string seco
     auto restoreSession=[&](const std::string& folder) -> std::string {
         SnapshotMeta target;
         MidiSynth checkMidi;
-        if (!target.read(folder+"/host.bin") || !checkMidi.load(folder+"/midi.bin") || !core->checkState((folder+"/machine.bin").c_str())) return "State is incomplete or incompatible";
+        if (!target.read(folder+"/host.bin") || target.platform != current.platform || !checkMidi.load(folder+"/midi.bin")) return "State is incomplete or incompatible";
 #if defined(__APPLE__)
         if (!target.relocate(directory)) return "State belongs to a different game";
 #endif
-        if (target.platform!=current.platform || target.mode!=current.mode || target.directory!=directory || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
+        if (target.directory != directory) return "State belongs to a different game";
+        if (target.mode!=current.mode || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
+        if (!core->checkState((folder+"/machine.bin").c_str())) return "State is incomplete or incompatible";
         for (const auto& path:target.media) if (!path.empty() && access(path.c_str(),R_OK)) return "State disk is missing";
         if (!hardDiskPath.empty() && access(hardDiskPath.c_str(),R_OK)) return "State disk is missing";
         if (!target.media[0].empty() && target.media[0]==target.media[1] && target.indices[0]==target.indices[1]) return "State contains duplicate disks";
@@ -333,8 +350,10 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         rmdir(recovery.c_str());
         return ok ? "" : "State load failed; current session restored";
     };
+    std::deque<Command> pending;
     try {
         configuration=readMachineConfig(directory.c_str());
+        const bool shortDirections = platform == 98 && machineText(configuration, "startup_direction_frames", "1") != "8";
         if (platform == 98) {
             hardDiskPath = machineText(configuration, "startup_hard_disk", hardDiskPath.c_str());
             initialFloppyA = machineText(configuration, "startup_floppy_a", initialFloppyA.c_str());
@@ -369,7 +388,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 necLog(NecLogWarning, "NECMobile", text);
                 std::lock_guard<std::mutex> lock(statusMutex);
                 startupWarning = text;
-            }})) {
+            }, wantVideo})) {
             std::lock_guard<std::mutex> lock(statusMutex);
             throw std::runtime_error(status == "Starting core..." ? "Core initialization failed. Check the selected platform, ROMs and disk." :
                                      "Core initialization failed: " + status);
@@ -402,7 +421,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         auto next = std::chrono::steady_clock::now();
         auto lastFlush = next;
         while (!stopping.load()) {
-            std::deque<Command> pending;
+            pending.clear();
             {
                 std::lock_guard<std::mutex> lock(commandMutex);
                 pending.swap(commands);
@@ -459,6 +478,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 }
                 case Flush: message(core->flush() ? "Disk changes flushed" : "Disk write failed"); break;
                 case Reset:
+                    editor.invalidate();
                     releaseKeys(); midiSynth.reset(); core->reset();
                     lastMouseReads = core->mouseReads ? core->mouseReads() : 0;
                     guestMouseActive.store(false); message("Reset"); break;
@@ -477,6 +497,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                         else if (command.path.compare(0,directory.size()+8,directory+"/states/")!=0 || command.path.find("..")!=std::string::npos) result="Invalid state slot path";
                         else if (command.type==SaveState) { if (!saveSession(command.path)) result="State save failed; previous slot preserved"; }
                         else {
+                            editor.invalidate();
                             result=restoreSession(command.path);
                             lastMouseReads = core->mouseReads ? core->mouseReads() : 0;
                             guestMouseActive.store(false);
@@ -485,6 +506,14 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                     if (command.result) command.result->set_value(result);
                     message(result.empty() ? (command.type==SaveState ? "State saved" : "State loaded") : result.c_str());
                     next=std::chrono::steady_clock::now(); break;
+                }
+                case MemoryEdit: {
+                    std::string result;
+                    if (!paused.load() && command.a != 0 && command.a != 6 && command.a != 7)
+                        result = "{\"error\":\"请先暂停游戏再搜索或修改数值\"}";
+                    else result = editor.command(command.a, command.numbers);
+                    if (command.result) command.result->set_value(std::move(result));
+                    break;
                 }
                 }
             }
@@ -502,7 +531,8 @@ void run(int platform, std::string directory, std::string disk, std::string seco
             for (size_t i = 0; i < held.size(); ++i) {
                 // Control taps must span the slower polling intervals in old game menus.
                 bool control = i == 13 || i == 32 || (i >= 256 && i <= 265) || (i >= 273 && i <= 276);
-                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], control ? 8 : 2, control ? 2 : 1);
+                bool shortTap = shortDirections && (i == 258 || i == 260 || i == 262 || i == 264 || (i >= 273 && i <= 276));
+                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], shortTap ? 1 : control ? 8 : 2, control && !shortTap ? 2 : 1);
                 if (state != held[i]) { held[i] = state; core->key(i, state); }
             }
             for (size_t i = 0; i < buttonChanges.size(); ++i) {
@@ -513,7 +543,9 @@ void run(int platform, std::string directory, std::string disk, std::string seco
             }
             core->mouse(motionX, motionY, buttons);
             motionX = motionY = 0;
+            editor.tick();
             core->frame();
+            editor.tick();
             if (core->mouseReads) {
                 unsigned reads = core->mouseReads();
                 if (reads != lastMouseReads) guestMouseActive.store(true);
@@ -541,14 +573,21 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         { std::lock_guard<std::mutex> lock(statusMutex); startupError = error.what(); }
         startState.store(3);
         message(error.what());
-        if (core) core->close();
+    } catch (...) {
+        { std::lock_guard<std::mutex> lock(statusMutex); startupError = "Unknown core error"; }
+        startState.store(3); message("Unknown core error");
     }
+    if (core) try { core->close(); } catch (...) { }
     closeAudio();
     if (stopping.load()) startState.store(0);
     midiSynth.close();
     if (library) dlclose(library);
     { std::lock_guard<std::mutex> lock(commandMutex);
       workerRunning.store(false);
+      for (auto& command:pending) if (command.result) {
+          try { command.result->set_value("Game session has stopped"); }
+          catch (const std::future_error&) { /* Already completed earlier in this batch. */ }
+      }
       for (auto& command:commands) if (command.result) command.result->set_value("Game session has stopped");
       commands.clear(); }
 }
@@ -597,6 +636,28 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_state(JNIEnv* env
     return env->NewStringUTF(future.get().c_str());
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_reset(JNIEnv*, jclass) { enqueue({Reset}); }
+extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_memorySearch(JNIEnv*, jclass, jboolean cancel) { MemoryEditor::cancelSearch(cancel); }
+extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_memory(JNIEnv* env, jclass, jint action, jlongArray arguments) {
+    std::vector<int64_t> numbers;
+    jsize count = arguments ? env->GetArrayLength(arguments) : 0;
+    if (count > 512) return env->NewStringUTF("{\"error\":\"修改器参数过多\"}");
+    if (count) {
+        std::vector<jlong> data(size_t(count), 0);
+        env->GetLongArrayRegion(arguments, 0, count, data.data());
+        if (env->ExceptionCheck()) return nullptr;
+        numbers.assign(data.begin(), data.end());
+    }
+    auto result = std::make_shared<std::promise<std::string>>();
+    auto future = result->get_future();
+    {
+        std::lock_guard<std::mutex> lock(commandMutex);
+        if (!workerRunning.load() || stopping.load()) return env->NewStringUTF("{\"error\":\"游戏已停止\"}");
+        commands.push_back({MemoryEdit,action,0,0,{},result,std::move(numbers)});
+    }
+    wake.notify_one();
+    try { return env->NewStringUTF(future.get().c_str()); }
+    catch (...) { return env->NewStringUTF("{\"error\":\"游戏已停止\"}"); }
+}
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_releaseKeys(JNIEnv*, jclass) { enqueue({ReleaseKeys}); }
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_disk(JNIEnv* env, jclass, jint drive) {
     std::lock_guard<std::mutex> lock(statusMutex);

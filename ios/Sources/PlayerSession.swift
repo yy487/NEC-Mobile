@@ -152,7 +152,11 @@ final class PlayerSession: ObservableObject, Identifiable {
                 let slots = StateStore(self.store.files.directory(game)); if load { try slots.load(slot) } else { try slots.save(slot) }
                 DispatchQueue.main.async { if load { self.revision += 1 }; self.busy = false; self.message = (load ? "已读取 · " : "已保存 · ") + StateStore.title(slot); self.applyPause() }
             } catch is StateNeedsRestart {
-                NECBridge.stop(); DispatchQueue.main.async { self.ready = false; self.open(game, slot: slot) }
+                do {
+                    _ = try self.store.files.restored(game,slot:slot)
+                    try StateStore(self.store.files.directory(game)).save(slot == 0 ? 8 : 0)
+                    NECBridge.stop(); DispatchQueue.main.async { self.ready = false; self.open(game, slot: slot) }
+                } catch { DispatchQueue.main.async { self.busy=false; self.error=error.localizedDescription; self.applyPause() } }
             } catch { DispatchQueue.main.async { self.busy = false; self.error = error.localizedDescription; self.applyPause() } }
         }
     }

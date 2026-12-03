@@ -19,6 +19,7 @@ BRESULT fdd_set_nfd(FDDFILE fdd, FDDFUNC fdd_fn, const OEMCHAR *fname, int ro) {
 	FILEH		fh;
 	UINT		rsize;
 	UINT32		ptr;
+	UINT32		filesize;
 	UINT		i;
 	UINT		j;
 
@@ -39,6 +40,7 @@ BRESULT fdd_set_nfd(FDDFILE fdd, FDDFUNC fdd_fn, const OEMCHAR *fname, int ro) {
 	if (fh == FILEH_INVALID) {
 		return(FAILURE);
 	}
+	filesize = (UINT32)file_getsize(fh);
 	rsize = file_read(fh, &fdd->inf.nfd.head, NFD_HEADERSIZE);	//	nfdヘッダ読込(とりあえずr0で)
 	file_close(fh);
 	if (rsize != NFD_HEADERSIZE) {
@@ -64,6 +66,7 @@ BRESULT fdd_set_nfd(FDDFILE fdd, FDDFUNC fdd_fn, const OEMCHAR *fname, int ro) {
 			
 		//	期待した値が入ってないことが…orz
 		ptr = LOADINTELDWORD(&fdd->inf.nfd.head.r0.dwHeadSize);
+		if (ptr < NFD_HEADERSIZE || ptr > filesize) return(FAILURE);
 //		ptr = NFD_HEADERSIZE;
 //TRACEOUT(("NFD(r0) TopSec Offset[%08x]", ptr));
 		//	先頭格納セクタを見て決め打ち
@@ -99,6 +102,7 @@ BRESULT fdd_set_nfd(FDDFILE fdd, FDDFUNC fdd_fn, const OEMCHAR *fname, int ro) {
 TRACEOUT(("NFD(r0) C[%02x]:H[%02x]:R[%02x]:N[%02x]",
 	sec_nfd->C, sec_nfd->H, sec_nfd->R, sec_nfd->N));
 				if (sec_nfd->C != 0xff) {
+					if (sec_nfd->N > 7 || (128u << sec_nfd->N) > filesize - ptr) return(FAILURE);
 TRACEOUT(("\tSetOffset Trk[%03d]Sec[%02x] = Offset[%08x]", i, j, ptr));
 					fdd->inf.nfd.ptr[i][j] = ptr;
 					ptr += 128 << sec_nfd->N;
@@ -140,7 +144,7 @@ TRACEOUT(("\tSetOffset Trk[%03d]Sec[%02x] = Offset[%08x]", i, j, ptr));
 
 TRACEOUT(("This is NFD(r1) IMAGE!"));
 		//	ヘッダ再読込
-		if(fdd->protect) {
+		if(ro || (attr & FILEATTR_READONLY) || fdd->inf.nfd.head.r1.flProtect) {
 			fh = file_open_rb(fname);
 		} else {
 			fh = file_open(fname);
@@ -149,6 +153,7 @@ TRACEOUT(("This is NFD(r1) IMAGE!"));
 			return(FAILURE);
 		}
 		rsize = file_read(fh, &fdd->inf.nfd.head, sizeof(NFD_FILE_HEAD1));
+		if (rsize != sizeof(NFD_FILE_HEAD1)) { file_close(fh); return(FAILURE); }
 
 		fdd->type = DISKTYPE_NFD;
 		fdd->protect = ((attr & 0x01) || (ro)) ? TRUE : FALSE;
@@ -163,6 +168,7 @@ TRACEOUT(("This is NFD(r1) IMAGE!"));
 		/* 170101 modified to work on Windows 9x/2000 ... to */
 
 		ptr = LOADINTELDWORD(&fdd->inf.nfd.head.r1.dwHeadSize);
+		if (ptr < sizeof(NFD_FILE_HEAD1) || ptr > filesize) { file_close(fh); return(FAILURE); }
 		/* 170107 modified to work on Windows 9x/2000 from ... */
 		fdd->inf.xdf.tracks		= 0;
 		fdd->inf.xdf.sectors	= 0;
@@ -182,9 +188,17 @@ TRACEOUT(("This is NFD(r1) IMAGE!"));
 				return(FAILURE);
 			}
 			trksize = 0;
+			if (LOADINTELWORD(&(trk_id.wSector)) > NFD_SECMAX ||
+				(LOADINTELWORD(&(trk_id.wSector)) + LOADINTELWORD(&(trk_id.wDiag))) * 16u > filesize - LOADINTELDWORD(&(fdd->inf.nfd.head.r1.dwTrackHead[i])) - sizeof(NFD_TRACK_ID1)) {
+				file_close(fh); return(FAILURE);
+			}
 			//	セクタ情報ヘッダ読込
 			for (j = 0; j < LOADINTELWORD(&(trk_id.wSector)); j++) {
-				file_read(fh, &sec_id, sizeof(NFD_SECT_ID1));
+				if (file_read(fh, &sec_id, sizeof(NFD_SECT_ID1)) != sizeof(NFD_SECT_ID1) ||
+					sec_id.R == 0 || sec_id.R > NFD_SECMAX || sec_id.N > 7 ||
+					(128u << sec_id.N) > (filesize - ptr) / (1u + sec_id.byRetry)) {
+					file_close(fh); return(FAILURE);
+				}
 //				if (sec_id.R < NFD_SECMAX) {
 					fdd->inf.nfd.ptr[i][sec_id.R - 1] = ptr;
 //					fdd->inf.nfd.ptr[i][j] = ptr;
@@ -223,7 +237,10 @@ TRACEOUT(("NFD(r1) TopSec PDA[%02x]", sec_id.byPDA));
 			fdd->inf.nfd.trksize[i] = trksize;
 			//	特殊読み込み情報ヘッダ読込
 			for (j = 0; j < LOADINTELWORD(&(trk_id.wDiag)); j++) {
-				file_read(fh, &dia_id, sizeof(NFD_DIAG_ID1));
+				if (file_read(fh, &dia_id, sizeof(NFD_DIAG_ID1)) != sizeof(NFD_DIAG_ID1) ||
+					LOADINTELDWORD(&dia_id.dwDataLen) > (filesize - ptr) / (1u + dia_id.byRetry)) {
+					file_close(fh); return(FAILURE);
+				}
 				ptr += LOADINTELDWORD(&dia_id.dwDataLen);
 				if (dia_id.byRetry > 0) {
 					ptr += LOADINTELDWORD(&dia_id.dwDataLen) * dia_id.byRetry;

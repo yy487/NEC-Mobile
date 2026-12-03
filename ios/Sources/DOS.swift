@@ -99,7 +99,7 @@ extension LibraryFiles {
             guard !programs.isEmpty else { throw NECError(message: "未找到 BAT、EXE 或 COM 启动文件") }
             programs.sort { a, b in let left = (a.contains("/") ? 10 : 0) + (a.lowercased().hasSuffix(".bat") ? 0 : 2); let right = (b.contains("/") ? 10 : 0) + (b.lowercased().hasSuffix(".bat") ? 0 : 2); return left == right ? a.localizedStandardCompare(b) == .orderedAscending : left < right }
             let all = try fileManager.subpathsOfDirectory(atPath: sourceRoot.path).sorted { $0.split(separator: "/").count < $1.split(separator: "/").count }.map { sourceRoot.appendingPathComponent($0) }
-            return DosDraft(directory: root, name: source.deletingPathExtension().lastPathComponent, entries: all, programs: programs)
+            return DosDraft(directory: root, name: source.hasDirectoryPath ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent, entries: all, programs: programs)
         } catch { try? fileManager.removeItem(at: root); throw error }
     }
     func commitDOS(_ draft: DosDraft, template: DosTemplate, entry: String, working: String, drive: String, initialization: String) throws -> Game {

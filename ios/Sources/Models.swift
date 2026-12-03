@@ -79,7 +79,7 @@ struct MachineOption: Codable, Identifiable {
 struct InputPreset: Codable, Identifiable { var id: String; var title: String; var mouse: Bool; var keypad: Bool; var tap: Int; var fullKeyboard: Bool }
 struct OptionSchema: Codable { var modes: [String]; var platforms: [String: [MachineOption]]; var presets: [InputPreset] }
 struct FontChoice: Identifiable { var id: String; var name: String; var source: URL }
-struct SnapshotPointer: Codable { var folder: String; var date: Date }
+struct SnapshotPointer: Codable { var folder: String; var date: Date; var note: String? }
 struct DosDraft: Identifiable {
     var id = UUID(); var directory: URL; var name: String; var entries: [URL]; var programs: [String]
 }

@@ -19,11 +19,11 @@ std::array<uint8_t, 46> readHeader(std::ifstream& file, size_t count) {
     std::array<uint8_t,46> data{}; file.read(reinterpret_cast<char *>(data.data()),count);
     requireArchive(file.gcount() == std::streamsize(count), "ZIP 文件已截断"); return data;
 }
-void gzipFile(NSString *source, NSString *target, bool decompress) {
+void gzipFile(NSString *source, NSString *target, bool decompress, bool deep = false) {
     requireArchive(![source isEqualToString:target] && !std::filesystem::exists(target.UTF8String), "输出文件已存在");
     FILE *plain = fopen((decompress ? target : source).UTF8String, decompress ? "wb" : "rb");
     requireArchive(plain != nullptr, "无法打开临时文件");
-    gzFile packed = gzopen((decompress ? source : target).UTF8String, decompress ? "rb" : "wb1");
+    gzFile packed = gzopen((decompress ? source : target).UTF8String, decompress ? "rb" : deep ? "wb9" : "wb1");
     if (!packed) { fclose(plain); if (decompress) unlink(target.UTF8String); throw std::runtime_error("无法打开压缩文件"); }
     std::array<uint8_t,65536> buffer{}; bool good = true; uint64_t total = 0;
     while (good) {
@@ -92,6 +92,29 @@ void unzip(NSString *source, NSString *target) {
 }
 @implementation NECBridge (Archive)
 + (NSString *)gzip:(NSString *)source target:(NSString *)target { try{gzipFile(source,target,false);return @"";}catch(const std::exception& error){return archiveError(error);} }
++ (NSString *)compactRaw:(NSString *)source target:(NSString *)target { try{gzipFile(source,target,false,true);return @"";}catch(const std::exception& error){return archiveError(error);} }
++ (NSString *)repack:(NSString *)source target:(NSString *)target {
+    gzFile in = gzopen(source.fileSystemRepresentation,"rb");
+    if (!in) return @"无法读取即时档";
+    int fd = open(target.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY,0600);
+    if (fd < 0) { gzclose(in); return @"无法创建压缩临时文件"; }
+    int duplicate = dup(fd);
+    gzFile out = duplicate < 0 ? nullptr : gzdopen(duplicate,"wb9");
+    if (!out && duplicate >= 0) close(duplicate);
+    std::array<char,65536> buffer{}; uint64_t total=0;
+    bool ok = out && !gzdirect(in);
+    while(ok) {
+        int n = gzread(in,buffer.data(),unsigned(buffer.size()));
+        if (n<=0) { ok = n==0 && gzeof(in); break; }
+        total+=unsigned(n); ok=total<=512ull*1024*1024 && gzwrite(out,buffer.data(),unsigned(n))==n;
+    }
+    if (gzclose(in)!=Z_OK) ok=false;
+    if (out && gzclose(out)!=Z_OK) ok=false;
+    if (ok && fsync(fd)) ok=false;
+    close(fd);
+    if(!ok) unlink(target.fileSystemRepresentation);
+    return ok ? @"" : @"深度压缩失败，原存档已保留";
+}
 + (NSString *)gunzip:(NSString *)source target:(NSString *)target { try{gzipFile(source,target,true);return @"";}catch(const std::exception& error){return archiveError(error);} }
 + (NSString *)extractZip:(NSString *)source target:(NSString *)target { try{unzip(source,target);return @"";}catch(const std::exception& error){return archiveError(error);} }
 @end

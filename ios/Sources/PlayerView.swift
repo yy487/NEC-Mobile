@@ -2,7 +2,20 @@ import SwiftUI
 import UIKit
 import AVFoundation
 
+import BackgroundTasks
+
 final class OrientationDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application:UIApplication,didFinishLaunchingWithOptions options:[UIApplication.LaunchOptionsKey:Any]? = nil)->Bool {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier:ReleaseUpdates.job,using:.main){ task in
+            let work=Task { @MainActor in
+                ReleaseUpdates.shared.schedule()
+                let success=await ReleaseUpdates.shared.check()
+                task.setTaskCompleted(success:success && !Task.isCancelled)
+            }
+            task.expirationHandler={work.cancel()}
+        }
+        return true
+    }
     static var mask = UIInterfaceOrientationMask.all
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { Self.mask }
     static func apply(_ value: String) {

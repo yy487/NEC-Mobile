@@ -2,6 +2,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 import AVFoundation
 
+struct GuideView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var step=0
+    let pages=[("选择平台与游戏","从游戏库选择 PC-98 或 PC-88，再添加文件夹、ZIP 或磁盘镜像。同一游戏的多张盘可以一次选择。默认使用来源名称，也能手动命名。"),
+               ("启动与换盘","在游戏管理中选择软驱 A、B 或硬盘。游戏要求换盘时，在工具球菜单选指定软驱。DOS 游戏目录可以导入专用 HDI。"),
+               ("控制与音源","滑动发送方向键，轻触确认。鼠标模式可滑动光标、轻触左击或双指右击。键盘、画面与声音从游玩菜单设置。"),
+               ("保存、备份与清理","切后台会保存自动会话，手动槽和快速槽各自独立，可给已保存的进度加备注。游戏内存档写入磁盘。存储清理可查看实际文件，最近更新可检查适用于 iOS 的安装包。")]
+    var body:some View {
+        Form { Section("第 \(step+1) 步，共 \(pages.count) 步") {Text(pages[step].0).font(.headline);Text(pages[step].1)}
+            HStack {Button("上一步"){step-=1}.disabled(step==0);Spacer()
+                Button(step==pages.count-1 ? "完成":"下一步"){if step==pages.count-1 {dismiss()}else{step+=1}}
+            }.buttonStyle(.borderless)
+        }.navigationTitle("新手引导")
+    }
+}
+
 extension LibraryFiles {
     func importSoundFont(_ source: URL) throws {
         guard source.pathExtension.lowercased() == "sf2", byteSize(source) > 0, byteSize(source) <= 64 * 1024 * 1024, NECBridge.validSoundFont(source.path) else { throw NECError(message: "请选择有效的 SF2 音色库，最大 64 MB") }
@@ -59,8 +75,8 @@ struct PlatformSettingsView: View {
                 NavigationLink { SoundFontsView(store: store, choose: choose) } label: { Label("MIDI 音色库", systemImage: "pianokeys") }
                 NavigationLink { AudioSettingsView() } label: { Label("手机音频输出", systemImage: "speaker.wave.2") }
             }
-            Section("数据管理") { NavigationLink { StorageView(store: store) } label: { Label("数据占用与清理", systemImage: "folder") } }
             Section("帮助") {
+                NavigationLink("新手引导") { GuideView() }
                 NavigationLink("使用说明") { ScrollView { Text("在顶部切换 PC-88 / PC-98，通过添加游戏导入镜像、文件夹或 ZIP。多盘可一次选入。游戏管理中配置机型、音源、字库和 A / B / 硬盘盘位。\n\nPC-98 缺少 DOS 时，可准备内置 FreeDOS(98) 启动环境，指定游戏入口。DOS 目录可写入独立 HDI。\n\n游玩中展开工具球使用 Esc、Enter、空格、快存、快读、键盘和菜单。滑动先输入一次方向，保持触摸 420 毫秒后持续按住。虚拟鼠标模式下滑动移动光标、轻触左击、双指右击、长按拖动。实体键盘和鼠标也可使用。\n\n六个手动档、快速档和退出会话独立保存。切后台时自动保存，下次启动选择继续或重新启动。即时档采用压缩格式，读取时临时展开。\n\n游戏内存档可通过导出磁盘副本备份。移除游戏或卸载应用会删除应用内数据。目录也可通过“文件”App 或电脑的文件共享访问。\n\n安装测试 IPA 时由设备持有人使用自己的签名账号，免费签名的有效期由 Apple 个人开发配置决定。").padding().textSelection(.enabled) }.navigationTitle("使用说明") }
                 NavigationLink("来源与许可") { LicensesView() }
             }
@@ -110,19 +126,51 @@ struct TemplatesView: View {
 }
 struct StorageView: View {
     @ObservedObject var store: LibraryStore
-    @State private var usage: [String: Int64] = [:]
+    @State private var rows: [StorageEntry] = []
     @State private var message = ""
+    @State private var confirming = false
+    let categories=["游戏磁盘","字库、音源与系统模板","即时存档","可清理残留","其他数据"]
+    let colors:[Color]=[necAccent,.orange,.blue,.pink,.gray]
     var body: some View {
         Form {
             if !message.isEmpty { Text(message).foregroundColor(necAccent) }
-            ForEach(["游戏磁盘", "即时存档", "资源与其他数据", "合计"], id: \.self) { name in HStack { Text(name); Spacer(); Text(formattedBytes(usage[name] ?? 0)).foregroundColor(.secondary) } }
-            if (usage["未压缩即时档"] ?? 0) > 0 { Button("压缩已有即时档") { store.perform("正在压缩…", operation: { try store.files.compressStates() }) { bytes in message = "压缩完成，已释放 \(formattedBytes(bytes))"; load() } } }
-            Button("清理历史残留") { store.perform("正在清理…", operation: { try store.files.cleanTemporary() }) { bytes in message = "已释放 \(formattedBytes(bytes))"; load() } }
-            Text("即时档包含模拟内存和设备状态，采用快速压缩保存。操作完成后回收临时展开文件。").font(.caption).foregroundColor(.secondary)
+            let total=rows.reduce(Int64(0)){$0+$1.bytes}
+            Section("游戏库文件合计") {
+                Text(formattedBytes(total)).font(.title.bold())
+                GeometryReader { geo in HStack(spacing:0) { ForEach(categories.indices,id:\.self) { i in
+                    let size=rows.filter{$0.category==categories[i]}.reduce(Int64(0)){$0+$1.bytes}
+                    colors[i].frame(width:geo.size.width*CGFloat(size)/CGFloat(max(total,1)))
+                } } }.frame(height:9).clipShape(Capsule())
+            }
+            ForEach(categories,id:\.self) { category in
+                let values=rows.filter{$0.category==category}
+                NavigationLink { List {
+                    ForEach(Dictionary(grouping:values,by:\.owner).keys.sorted(),id:\.self) { owner in
+                        let files=values.filter{$0.owner==owner}
+                        DisclosureGroup(owner+" · "+formattedBytes(files.reduce(0){$0+$1.bytes})) {
+                            ForEach(files){file in HStack{Text(file.name);Spacer();Text(formattedBytes(file.bytes)).foregroundColor(.secondary)}}
+                        }
+                    }
+                    if values.isEmpty { Text("此分类暂无文件").foregroundColor(.secondary) }
+                }.navigationTitle(category) } label: { HStack {Text(category);Spacer();Text(formattedBytes(values.reduce(0){$0+$1.bytes})).foregroundColor(.secondary)} }
+            }
+            if rows.contains(where:{$0.category=="即时存档"}) { Button("深度压缩已有存档") { store.perform("正在压缩…", operation: { try store.files.compressStates() }) { bytes in message = "压缩完成，已释放 \(formattedBytes(bytes))"; load() } } }
+            if rows.contains(where:{$0.category=="可清理残留"}) { Button("清理列出的残留") {confirming=true} }
+            Text("按应用游戏库中的文件大小统计。系统“文件”中另存的导入原件单独占用空间。").font(.caption)
             if store.busy { ProgressView(store.progress) }
-        }.navigationTitle("数据占用与清理").onAppear { load() }.disabled(store.busy)
+        }.navigationTitle("存储清理").onAppear { load() }.disabled(store.busy)
+            .alert("清理历史残留？",isPresented:$confirming) {
+                Button("清理",role:.destructive){
+                    let selected=Set(rows.filter{$0.category=="可清理残留"}.map(\.id))
+                    store.perform("正在清理…",operation:{
+                        var freed:Int64=0
+                        for item in try store.files.storageInventory() where item.category=="可清理残留" && selected.contains(item.id) {try fileManager.removeItem(at:item.url);freed+=item.bytes}
+                        return freed
+                    }){bytes in message="已释放 "+formattedBytes(bytes);load()}
+                };Button("取消",role:.cancel){}
+            }
     }
-    private func load() { store.queue.async { let result = (try? store.files.storageUsage()) ?? [:]; DispatchQueue.main.async { usage = result } } }
+    private func load() { store.queue.async { do { let result=try store.files.storageInventory();DispatchQueue.main.async{rows=result} } catch {DispatchQueue.main.async{message=error.localizedDescription}} } }
 }
 struct LicensesView: View {
     private var directory: URL { LibraryFiles.assets.appendingPathComponent("licenses") }
