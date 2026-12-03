@@ -76,9 +76,16 @@ final class LibraryFiles {
         try atomicJSON(entries, to: platformRoot(game.platform).appendingPathComponent("games.json")); try fileManager.removeItem(at: directory(game))
     }
     func removeDisk(_ game: Game, disk: DiskImage) throws {
-        guard ![game.floppyA?.file, game.floppyB?.file, game.hardDisk?.file].contains(disk.file) else { throw NECError(message: "请先从默认盘位移除这张盘") }
+        let current = try find(game.id,platform:game.platform)
+        guard current.media.contains(where:{$0.file==disk.file}) else { throw NECError(message:"该磁盘已移除") }
+        guard ![current.floppyA?.file, current.floppyB?.file, current.hardDisk?.file].contains(disk.file) else { throw NECError(message: "请先从默认盘位移除这张盘") }
         guard try !StateStore(directory(game)).references(disk.file) else { throw NECError(message: "即时档正在引用这张盘，请先管理对应槽位") }
-        try update(game.id, platform: game.platform) { $0.media.removeAll { $0.file == disk.file } }; try fileManager.removeItem(at: mediaURL(game, disk))
+        var edited=current; edited.media.removeAll{$0.file==disk.file}; try save(edited)
+        let file=mediaURL(current,disk)
+        if fileManager.fileExists(atPath:file.path) {
+            do { try fileManager.removeItem(at:file) }
+            catch { try save(current); throw NECError(message:"文件删除失败，已保留磁盘记录，释放 0 B") }
+        }
     }
     func asset(_ relative: String) throws -> URL {
         let target = root.appendingPathComponent("templates/\(relative)")
@@ -97,12 +104,14 @@ final class LibraryFiles {
         if let entries = result["entries"] as? [[String: Any]] { result["entries"] = entries.map { entry in var value = entry; if let name = value["name"] as? String { value["name"] = decode(name) }; return value } }
         return result
     }
-    func validate(_ game: Game) throws {
+    func validate(_ game: Game, restoring: Bool = false) throws {
         for ref in [game.floppyA, game.floppyB, game.hardDisk] { _ = try path(game, ref) }
         guard game.floppyA == nil || game.floppyA != game.floppyB else { throw NECError(message: "同一内嵌盘不能同时装入 A、B") }
         guard game.platform == 98 || game.hardDisk == nil else { throw NECError(message: "PC-88 使用软盘启动") }
-        if game.bootDevice == "hdd" { guard game.hardDisk != nil else { throw NECError(message: "请选择硬盘启动镜像") } }
-        else if game.floppyA == nil && game.hardDisk == nil { throw NECError(message: "请选择启动盘") }
+        if !restoring {
+            if game.bootDevice == "hdd" { guard game.hardDisk != nil else { throw NECError(message: "请选择硬盘启动镜像") } }
+            else if game.floppyA == nil && game.hardDisk == nil { throw NECError(message: "请选择启动盘") }
+        }
         for ref in [game.floppyA, game.floppyB] { if let disk = game.disk(ref), disk.hard { throw NECError(message: "软驱需要软盘镜像") } }
         if let disk = game.disk(game.hardDisk), !disk.hard { throw NECError(message: "硬盘槽需要硬盘镜像") }
     }
@@ -164,16 +173,16 @@ final class LibraryFiles {
             try save(game); return game
         } catch { try? fileManager.removeItem(at: destination); throw error }
     }
-    func importContainer(_ source: URL, platform: Int) throws -> Game {
+    func importContainer(_ source: URL, platform: Int, title:String?=nil) throws -> Game {
         if source.pathExtension.lowercased() == "zip" {
             let temporary = root.appendingPathComponent("import-" + UUID().uuidString)
             defer { try? fileManager.removeItem(at: temporary) }
             try checked(NECBridge.extractZip(source.path, target: temporary.path))
-            return try importImages(files(temporary), platform: platform, title: source.deletingPathExtension().lastPathComponent)
+            return try importImages(files(temporary), platform: platform, title: title ?? source.deletingPathExtension().lastPathComponent)
         }
         let values = try source.resourceValues(forKeys: [.isDirectoryKey])
         return try importImages(values.isDirectory == true ? files(source) : [source], platform: platform,
-                                title: values.isDirectory == true ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent)
+                                title: title ?? (values.isDirectory == true ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent))
     }
     func fonts(_ game: Game) throws -> [FontChoice] {
         var result: [FontChoice] = []
@@ -192,8 +201,8 @@ final class LibraryFiles {
             throw NECError(message: "需使用 2048×2048、1 位未压缩 BMP 字库")
         }
     }
-    func prepare(_ game: Game) throws {
-        try validate(game)
+    func prepare(_ game: Game, restoring: Bool = false) throws {
+        try validate(game,restoring:restoring)
         let folder = directory(game), resources = game.platform == 98 ? folder.appendingPathComponent("np2kai") : folder
         try fileManager.createDirectory(at: resources, withIntermediateDirectories: true)
         var candidates: [String: URL] = [:]
@@ -232,8 +241,10 @@ final class LibraryFiles {
     func restored(_ game: Game, slot: Int) throws -> Game {
         var result = game; let saved = try StateStore(directory(game)).info(slot); result.mode = saved.mode
         guard (saved.configuration["firmware_revision"] ?? "") == game.firmwareRevision else { throw NECError(message:"此档的固件版本与当前游戏不同") }
-        for option in schema.platforms[String(game.platform)] ?? [] where ![2,5,6].contains(option.group) && !option.key.hasPrefix("startup_") && option.key != "midi_volume" {
-            result.options[option.key] = saved.configuration[option.key]
+        for option in schema.platforms[String(game.platform)] ?? [] {
+            let key=option.key
+            if ["display_","audio_","startup_","np2kai_volume_"].contains(where:{key.hasPrefix($0)}) || ["host_speed","host_fullspeed","output_volume","midi_volume","midi_soundfont","np2kai_Seek_Vol","m88_fm","m88_ssg","m88_adpcm","m88_rhythm"].contains(key) { continue }
+            result.options[key] = saved.configuration[key]
         }
         func ref(_ path: String, _ index: Int) throws -> DiskRef? {
             guard !path.isEmpty else { return nil }; let name = (path as NSString).lastPathComponent
@@ -295,17 +306,17 @@ final class LibraryStore: ObservableObject {
         let session = PlayerSession(store: self, game: game, restoreSlot: slot)
         player = session; session.begin()
     }
-    func importGames(_ urls: [URL], name: String? = nil, platform selectedPlatform: Int? = nil, complete: @escaping (Game) -> Void = { _ in }) {
+    func importGames(_ urls: [URL], name: String? = nil, platform selectedPlatform: Int? = nil, access:SelectedDocuments?=nil, complete: @escaping (Game) -> Void = { _ in }) {
         let platform = selectedPlatform ?? platform
         perform("正在导入游戏…", operation: {
+            defer { withExtendedLifetime(access) {} }
+            guard !urls.isEmpty,urls.count<=512 else {throw NECError(message:"请选择单款游戏的磁盘，最多 512 个文件")}
             if let name = name { let value = name.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty, value.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") } }
             return try self.files.readingSelected(urls) { selected in
             if selected.count == 1, let first = selected.first {
                 let directory = try first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
                 if first.pathExtension.lowercased() == "zip" || directory {
-                    var game = try self.files.importContainer(first, platform: platform)
-                    if let name = name { let value = name.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty, value.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") }; game.name = value; try self.files.save(game) }
-                    return game
+                    return try self.files.importContainer(first,platform:platform,title:name)
                 }
             }
             return try self.files.importImages(selected, platform: platform, title: name)

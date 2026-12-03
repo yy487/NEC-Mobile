@@ -13,6 +13,15 @@
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.necmobile.ios.release-check</string></array>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>UIFileSharingEnabled</key><true/>
+    <key>UTImportedTypeDeclarations</key><array><dict>
+        <key>UTTypeIdentifier</key><string>org.necmobile.disk-image</string>
+        <key>UTTypeDescription</key><string>NEC emulator disk image</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+        <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array>
+            <string>d88</string><string>88d</string><string>d98</string><string>98d</string><string>nfd</string>
+            <string>fdi</string><string>xdf</string><string>hdm</string><string>hdi</string><string>nhd</string><string>thd</string><string>hdd</string>
+        </array></dict>
+    </dict></array>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array>

@@ -29,6 +29,15 @@ extension LibraryFiles {
                     do { if let ptr=try slots.record(slot) {
                         referenced.insert(ptr.folder)
                         snapshots[slots.root.appendingPathComponent(ptr.folder,isDirectory:true).standardizedFileURL]=slots.label(slot)
+                        if let saved=try? slots.info(slot) {
+                            let paths=[saved.first,saved.second,saved.configuration["host_hard_disk"] ?? ""]
+                            for name in Set(paths.filter{!$0.isEmpty}.map{($0 as NSString).lastPathComponent}) {
+                                if let disk=game.media.first(where:{$0.file==name}) {
+                                    let key=mediaURL(game,disk).standardizedFileURL
+                                    names[key,default:disk.name]+=" · "+StateStore.title(slot)
+                                }
+                            }
+                        }
                     } } catch { healthy=false }
                 }
                 for item in try children(slots.root) {

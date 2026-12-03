@@ -67,7 +67,12 @@ final class PlayerSession: ObservableObject, Identifiable {
         })
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let self = self else { return }; let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            self.audioInterrupted = type == AVAudioSession.InterruptionType.began.rawValue; self.applyPause()
+            self.audioInterrupted = type == AVAudioSession.InterruptionType.began.rawValue
+            if !self.audioInterrupted {
+                let options = AVAudioSession.InterruptionOptions(rawValue:note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if !options.contains(.shouldResume) {self.userPaused=true}
+            }
+            self.applyPause()
             if !self.audioInterrupted { NECBridge.audioChanged() }
         })
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in NECBridge.audioChanged() })
@@ -79,7 +84,7 @@ final class PlayerSession: ObservableObject, Identifiable {
         store.queue.async {
             do {
                 let configured = try slot.map { try self.store.files.restored(original, slot: $0) } ?? original
-                try self.store.files.prepare(configured)
+                try self.store.files.prepare(configured,restoring:slot != nil)
                 DispatchQueue.main.async { self.message = "正在启动游戏…" }
                 let first = configured.hardDisk ?? configured.floppyA
                 let result = NECBridge.start(configured.platform, directory: self.store.files.directory(configured).path,
@@ -134,14 +139,19 @@ final class PlayerSession: ObservableObject, Identifiable {
     func saveAutomatic() {
         guard ready && everRunning && !closing && !autoSaving else { return }; checkpoint(); autoSaving = true; applyPause()
         let game = game, revision = revision
-        let task = UIApplication.shared.beginBackgroundTask(withName: "NEC session save", expirationHandler: nil)
+        var task = UIBackgroundTaskIdentifier.invalid
+        func endTime() {
+            guard task != .invalid else {return}
+            let finished=task;task = .invalid;UIApplication.shared.endBackgroundTask(finished)
+        }
+        task = UIApplication.shared.beginBackgroundTask(withName:"NEC session save",expirationHandler:endTime)
         store.queue.async {
             var message: String?
             if self.savedRevision != revision {
                 do { try StateStore(self.store.files.directory(game)).save(0); self.savedRevision = revision }
                 catch { message = error.localizedDescription }
             }
-            DispatchQueue.main.async { self.autoSaving = false; if task != .invalid { UIApplication.shared.endBackgroundTask(task) }; if let message = message { self.error = "自动存档未完成：\(message)" }; self.applyPause() }
+            DispatchQueue.main.async { self.autoSaving = false; endTime(); if let message = message { self.error = "自动存档未完成：\(message)" }; self.applyPause() }
         }
     }
     func state(_ slot: Int, load: Bool) {

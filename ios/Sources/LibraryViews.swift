@@ -10,12 +10,17 @@ struct ImportRequest: Identifiable {
     let id = UUID()
     var purpose: ImportPurpose; var types: [UTType]; var multiple: Bool; var platform: Int
 }
-struct GameImportRequest: Identifiable { let id = UUID(); var urls: [URL]; var platform: Int }
+final class SelectedDocuments {
+    let urls:[URL]
+    private let scoped:[URL]
+    init(_ urls:[URL]) { self.urls=urls;scoped=urls.filter{$0.startAccessingSecurityScopedResource()} }
+    deinit { scoped.forEach{$0.stopAccessingSecurityScopedResource()} }
+}
+struct GameImportRequest: Identifiable { let id = UUID(); let documents:SelectedDocuments; let platform:Int; let folder:Bool; var urls:[URL]{documents.urls} }
 enum LibrarySheet: Identifiable {
-    case picker(ImportRequest), naming(GameImportRequest), dos(DosDraft), share(URL), repair(Binding<Game>)
+    case naming(GameImportRequest), dos(DosDraft), share(URL), repair(Binding<Game>)
     var id: String {
         switch self {
-        case .picker(let request): return "picker-\(request.id)"
         case .naming(let request): return "naming-\(request.id)"
         case .dos(let draft): return "dos-\(draft.id)"
         case .share(let url): return "share-" + url.path
@@ -23,7 +28,10 @@ enum LibrarySheet: Identifiable {
         }
     }
 }
-final class LibraryPresentation: ObservableObject {
+final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    weak var anchor:UIViewController?
+    private var activePicker:UIDocumentPickerViewController?
+    private var selected:((SelectedDocuments)->Void)?
     @Published var sheet: LibrarySheet?
     @Published private(set) var presenting = false
     private var afterDismiss: (() -> Void)?
@@ -38,6 +46,40 @@ final class LibraryPresentation: ObservableObject {
         let action = afterDismiss; afterDismiss = nil
         if let action = action { DispatchQueue.main.async(execute: action) }
     }
+    func pick(_ request:ImportRequest, complete:@escaping(SelectedDocuments)->Void) -> Bool {
+        guard !presenting,let host=anchor,host.viewIfLoaded?.window != nil else{return false}
+        let picker=UIDocumentPickerViewController(forOpeningContentTypes:request.types,asCopy:false)
+        picker.allowsMultipleSelection=request.multiple;picker.delegate=self
+        picker.modalPresentationStyle=UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
+#if NEC_FLOW_CHECK
+        if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures"){
+            picker.directoryURL=fileManager.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ImportUI",isDirectory:true)
+        }
+#endif
+        presenting=true;activePicker=picker;selected=complete
+        host.present(picker,animated:true)
+        picker.presentationController?.delegate=self
+        return true
+    }
+    func documentPicker(_ picker:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {finishPicker(picker,urls)}
+    func documentPickerWasCancelled(_ picker:UIDocumentPickerViewController) {finishPicker(picker,[])}
+    func presentationControllerDidDismiss(_ controller:UIPresentationController) {
+        if let picker=controller.presentedViewController as? UIDocumentPickerViewController {finishPicker(picker,[])}
+    }
+    private func finishPicker(_ picker:UIDocumentPickerViewController,_ urls:[URL]) {
+        guard activePicker===picker,let callback=selected else{return}
+        selected=nil
+        // Files can revoke provider access once its controller is dismissed.
+        let documents=SelectedDocuments(urls)
+        let finished = { [weak self] in
+            guard let self=self,self.activePicker===picker else{return}
+            self.activePicker=nil;self.presenting=false
+            if !urls.isEmpty {DispatchQueue.main.async{callback(documents)}}
+        }
+        if picker.isBeingDismissed,let coordinator=picker.transitionCoordinator,
+           coordinator.animate(alongsideTransition:nil,completion:{_ in finished()}) {return}
+        if picker.presentingViewController != nil {picker.dismiss(animated:true,completion:finished)} else {finished()}
+    }
 }
 struct GameImportNameView: View {
     let request: GameImportRequest
@@ -50,7 +92,7 @@ struct GameImportNameView: View {
         self.request = request; self.submit = submit; self.cancel = cancel
         let first=request.urls.first
         let parent=first?.deletingLastPathComponent()
-        let folder=first?.hasDirectoryPath == true
+        let folder=request.folder || first?.hasDirectoryPath == true
         let common=request.urls.count>1 && request.urls.allSatisfy{$0.deletingLastPathComponent()==parent}
         let title=folder ? first?.lastPathComponent : common ? parent?.lastPathComponent : first?.deletingPathExtension().lastPathComponent
         suggested=String((title?.isEmpty==false ? title! : "游戏").prefix(80));_name=State(initialValue:suggested)
@@ -77,24 +119,10 @@ struct ShareView: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
-struct DocumentPicker: UIViewControllerRepresentable {
-    var types: [UTType]; var multiple: Bool; var complete: ([URL]) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(complete) }
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false); picker.allowsMultipleSelection = multiple; picker.delegate = context.coordinator; picker.view.accessibilityIdentifier = "library.documentPicker"
-#if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures") {
-            picker.directoryURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportUI", isDirectory: true)
-        }
-#endif
-        return picker
-    }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let complete: ([URL]) -> Void; init(_ complete: @escaping ([URL]) -> Void) { self.complete = complete }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { complete(urls) }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { complete([]) }
-    }
+private struct PickerAnchor:UIViewControllerRepresentable {
+    let presentation:LibraryPresentation
+    func makeUIViewController(context:Context)->UIViewController {let host=UIViewController();presentation.anchor=host;return host}
+    func updateUIViewController(_ host:UIViewController,context:Context){presentation.anchor=host}
 }
 
 @main struct NECMobileApp: App {
@@ -117,7 +145,16 @@ struct DocumentPicker: UIViewControllerRepresentable {
                     if state == .background {ReleaseUpdates.shared.schedule()}
                 }
 #if NEC_FLOW_CHECK
-                .task { if ProcessInfo.processInfo.arguments.contains("--smoke-test") { IOSSmoke.start(store) } }
+                .task {
+                    if ProcessInfo.processInfo.arguments.contains("--smoke-test") { IOSSmoke.start(store) }
+                    if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures") {
+                        let temp=store.files.root.appendingPathComponent("dos-import-00000000-0000-4000-8000-000000000088")
+                        try? fileManager.createDirectory(at:temp,withIntermediateDirectories:true)
+                        try? Data(repeating:0,count:4096).write(to:temp.appendingPathComponent("pending"))
+                        let fixture=store.files.root.deletingLastPathComponent().appendingPathComponent("ImportUI")
+                        try? fileManager.copyItem(at:fixture.appendingPathComponent("UI-Disks.d88"),to:fixture.appendingPathComponent("UI-Second.d88"))
+                    }
+                }
 #endif
         }
     }
@@ -136,7 +173,8 @@ struct RootView: View {
     @State private var showGuide=false
     private func choose(_ purpose: ImportPurpose, types: [UTType], multiple: Bool = false) {
         guard !store.busy && !presentation.presenting else { return }
-        presentation.show(.picker(ImportRequest(purpose: purpose, types: types, multiple: multiple, platform: store.platform)))
+        let request=ImportRequest(purpose:purpose,types:types,multiple:multiple,platform:store.platform)
+        if !presentation.pick(request,complete:{receive($0,request:request)}) {store.error="文件选择器暂不可用，请关闭当前弹层再试"}
     }
     private func errorPresented(inSheet: Bool) -> Binding<Bool> {
         Binding(get: { store.error != nil && store.player == nil && (inSheet ? presentation.sheet != nil : !presentation.presenting) }, set: { if !$0 { store.error = nil } })
@@ -160,7 +198,8 @@ struct RootView: View {
                 }.background(necBackground).navigationTitle("NEC Mobile").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         Menu {
-                            Button("选择多张磁盘镜像") { choose(.games, types: [.data], multiple: true) }.accessibilityIdentifier("library.importImages")
+                            Button("选择单张磁盘镜像") { choose(.games, types: [.item]) }.accessibilityIdentifier("library.importSingle")
+                            Button("选择多张磁盘镜像") { choose(.games, types: [.item], multiple: true) }.accessibilityIdentifier("library.importImages")
                             Button("游戏文件夹") { choose(.games, types: [.folder]) }.accessibilityIdentifier("library.importFolder")
                             Button("游戏 ZIP") { choose(.games, types: [.zip]) }.accessibilityIdentifier("library.importZip")
                             if store.platform == 98 { Button("DOS 游戏目录") { choose(.dos, types: [.folder]) }.accessibilityIdentifier("library.importDOS"); Button("DOS 游戏 ZIP") { choose(.dos, types: [.zip]) } }
@@ -172,6 +211,7 @@ struct RootView: View {
             NavigationView { StorageView(store: store) }.navigationViewStyle(.stack).tabItem { Label("存储清理", systemImage:"internaldrive") }.tag(2)
             NavigationView { PlatformSettingsView(store: store, choose: choose) }.navigationViewStyle(.stack).tabItem { Label("设置", systemImage: "gearshape") }.tag(3)
         }
+        .background(PickerAnchor(presentation:presentation).frame(width:0,height:0))
         .disabled(store.busy && store.player == nil)
         .alert("第一次使用 NEC Mobile？",isPresented:Binding(get:{!guideSeen},set:{if !$0 {guideSeen=true}})){
             Button("开始引导"){guideSeen=true;tab=3;showGuide=true};Button("跳过"){guideSeen=true}
@@ -189,13 +229,9 @@ struct RootView: View {
     }
     @ViewBuilder private func sheetContent(_ active: LibrarySheet) -> some View {
         switch active {
-        case .picker(let request):
-            DocumentPicker(types: request.types, multiple: request.multiple) { urls in
-                if urls.isEmpty { presentation.close() } else { presentation.transition { receive(urls, request: request) } }
-            }
         case .naming(let request):
             GameImportNameView(request: request, submit: { name in
-                presentation.transition { store.importGames(request.urls, name: name, platform: request.platform) { _ in imported(request.platform) } }
+                presentation.transition { store.importGames(request.urls, name: name, platform: request.platform,access:request.documents) { _ in imported(request.platform) } }
             }, cancel: presentation.close)
         case .dos(let draft): DOSWizard(store: store, draft: draft) { imported(98) }
         case .share(let url): ShareView(url: url, complete: presentation.close)
@@ -237,16 +273,17 @@ struct RootView: View {
             Divider()
         }
     }
-    private func receive(_ urls: [URL], request: ImportRequest) {
+    private func receive(_ documents: SelectedDocuments, request: ImportRequest) {
+        let urls=documents.urls
         let purpose = request.purpose, platform = request.platform
         switch purpose {
         case .games:
-            presentation.show(.naming(GameImportRequest(urls: urls, platform: platform)))
+            presentation.show(.naming(GameImportRequest(documents:documents,platform:platform,folder:request.types == [.folder])))
         case .dos:
-            guard !urls.isEmpty else { return }; store.perform("正在准备 DOS 目录…", operation: { try store.files.readingSelected(urls) { try store.files.stageDOS($0[0]) } }) { presentation.show(.dos($0)) }
+            guard !urls.isEmpty else { return }; store.perform("正在准备 DOS 目录…", operation: { try store.files.readingSelected(documents.urls) { try store.files.stageDOS($0[0]) } }) { presentation.show(.dos($0)) }
         default:
             store.perform("正在导入资源…", operation: {
-                try store.files.readingSelected(urls) { selected in
+                try store.files.readingSelected(documents.urls) { selected in
                 for url in selected {
                     switch purpose {
                     case .resource(let game):

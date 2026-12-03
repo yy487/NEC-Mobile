@@ -63,9 +63,20 @@ final class ImportUITests: XCTestCase {
         openPicker(app); record(app, "document-picker"); cancelPicker(app)
         openPicker(app); choose(app, "UI-Disks")
         XCTAssertTrue(app.buttons["library.confirmImport"].waitForExistence(timeout: 15), app.debugDescription); record(app, "import-name")
+        app.switches["手动填写游戏名"].tap()
+        let field=app.textFields["library.importName"];XCTAssertTrue(field.waitForExistence(timeout:5));field.tap();field.typeText(" Custom")
         app.buttons["取消"].tap()
-        openPicker(app); choose(app, "UI-Disks"); addSelected(app, "UI-Disks")
+        openPicker(app,"选择单张磁盘镜像"); choose(app, "UI-Disks"); addSelected(app, "UI-Disks")
         record(app, "disk-imported")
+        openPicker(app)
+        for name in ["UI-Disks","UI-Second"] {
+            let row=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@ OR label BEGINSWITH %@",name,name+".")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout:10));row.tap()
+        }
+        let open=app.buttons["Open"].firstMatch
+        if open.exists && open.isEnabled {open.tap()} else {app.buttons["Add"].firstMatch.tap()}
+        XCTAssertTrue(app.staticTexts["已选择 2 个文件"].waitForExistence(timeout:15))
+        addSelected(app,"ImportUI")
         openPicker(app, "游戏 ZIP"); choose(app, "UI-Archive"); addSelected(app, "UI-Archive")
         openPicker(app, "游戏文件夹"); choose(app, "UIFolder", folder: true); addSelected(app, "UIFolder")
         openPicker(app); choose(app, "UI-Bad")
@@ -109,6 +120,10 @@ final class ImportUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy:0).tap()
         let compress=app.buttons["深度压缩已有存档"];XCTAssertTrue(compress.waitForExistence(timeout:10));if !compress.isHittable {app.swipeUp()};compress.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "压缩完成")).firstMatch.waitForExistence(timeout:30))
+        let clean=app.buttons["清理列出的残留"]
+        if !clean.isHittable { app.swipeUp() };clean.tap();app.alerts.buttons["清理"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已释放")).firstMatch.waitForExistence(timeout:10))
+        XCTAssertFalse(clean.exists);record(app,"storage-cleaned")
         app.tabBars.buttons["最近更新"].tap();XCTAssertTrue(app.switches["联网时自动检查"].waitForExistence(timeout:10))
         app.terminate()
     }

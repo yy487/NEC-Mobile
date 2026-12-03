@@ -5,7 +5,7 @@ import AVFoundation
 struct GuideView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var step=0
-    let pages=[("选择平台与游戏","从游戏库选择 PC-98 或 PC-88，再添加文件夹、ZIP 或磁盘镜像。同一游戏的多张盘可以一次选择。默认使用来源名称，也能手动命名。"),
+    let pages=[("选择平台与游戏","先切换 PC-98 或 PC-88。单张镜像可直接点选；多选镜像时勾选需要的盘，再点“打开”。导入文件夹时进入目标目录，点右上角“打开”。文件提供方仅支持文件时，可改用多选镜像。"),
                ("启动与换盘","在游戏管理中选择软驱 A、B 或硬盘。游戏要求换盘时，在工具球菜单选指定软驱。DOS 游戏目录可以导入专用 HDI。"),
                ("控制与音源","滑动发送方向键，轻触确认。鼠标模式可滑动光标、轻触左击或双指右击。键盘、画面与声音从游玩菜单设置。"),
                ("保存、备份与清理","切后台会保存自动会话，手动槽和快速槽各自独立，可给已保存的进度加备注。游戏内存档写入磁盘。存储清理可查看实际文件，最近更新可检查适用于 iOS 的安装包。")]
@@ -127,6 +127,7 @@ struct TemplatesView: View {
 struct StorageView: View {
     @ObservedObject var store: LibraryStore
     @State private var rows: [StorageEntry] = []
+    @State private var available:Int64?
     @State private var message = ""
     @State private var confirming = false
     let categories=["游戏磁盘","字库、音源与系统模板","即时存档","可清理残留","其他数据"]
@@ -137,6 +138,7 @@ struct StorageView: View {
             let total=rows.reduce(Int64(0)){$0+$1.bytes}
             Section("游戏库文件合计") {
                 Text(formattedBytes(total)).font(.title.bold())
+                if let free=available { Text("设备可用 "+formattedBytes(free)).font(.caption).foregroundColor(.secondary) }
                 GeometryReader { geo in HStack(spacing:0) { ForEach(categories.indices,id:\.self) { i in
                     let size=rows.filter{$0.category==categories[i]}.reduce(Int64(0)){$0+$1.bytes}
                     colors[i].frame(width:geo.size.width*CGFloat(size)/CGFloat(max(total,1)))
@@ -170,7 +172,15 @@ struct StorageView: View {
                 };Button("取消",role:.cancel){}
             }
     }
-    private func load() { store.queue.async { do { let result=try store.files.storageInventory();DispatchQueue.main.async{rows=result} } catch {DispatchQueue.main.async{message=error.localizedDescription}} } }
+    private func load() {
+        store.queue.async {
+            do {
+                let result=try store.files.storageInventory()
+                let free=(try? store.files.root.resourceValues(forKeys:[.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
+                DispatchQueue.main.async { rows=result;available=free.map(Int64.init) }
+            } catch {DispatchQueue.main.async{message=error.localizedDescription}}
+        }
+    }
 }
 struct LicensesView: View {
     private var directory: URL { LibraryFiles.assets.appendingPathComponent("licenses") }
