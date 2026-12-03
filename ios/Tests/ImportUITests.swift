@@ -23,8 +23,7 @@ final class ImportUITests: XCTestCase {
     }
     private func findFixture(_ app:XCUIApplication,_ name:String)->XCUIElement {
         let expected=item(app,name)
-        if expected.waitForExistence(timeout:3) {return expected}
-        record(app,"files-initial-location")
+        if expected.waitForExistence(timeout:8) {return expected}
         let fixtures=item(app,"ImportUI")
         if fixtures.exists {fixtures.tap()}
         if expected.waitForExistence(timeout:3){return expected}
@@ -43,7 +42,6 @@ final class ImportUITests: XCTestCase {
         if documents.waitForExistence(timeout:3) && documents.isHittable {documents.tap()}
         if fixtures.waitForExistence(timeout:4) && fixtures.isHittable {fixtures.tap()}
         if !expected.waitForExistence(timeout:8) {
-            record(app,"files-fixture-missing")
             print("Picker hierarchy before selection: "+app.debugDescription)
         }
         return expected
@@ -69,7 +67,7 @@ final class ImportUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
     }
     private func record(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
     private func ready(_ app: XCUIApplication) {
         let wheel = app.buttons["展开工具栏"]
@@ -77,7 +75,7 @@ final class ImportUITests: XCTestCase {
         let error=app.alerts["操作未完成"]
         let finished=XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in error.exists || (wheel.exists && wheel.isEnabled)},object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[finished],timeout:30),.completed)
-        if error.exists { record(app,"startup-error");XCTFail(error.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator:" / ")) }
+        if error.exists {let detail=error.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator:" / ");print("Startup alert: "+detail);XCTFail(detail)}
     }
     private func states(_ app: XCUIApplication) {
         ready(app); app.buttons["展开工具栏"].tap(); app.buttons["菜单"].tap()

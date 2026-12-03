@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(inputs.device_only && '["device"]' || '["device","simulator"]') }}
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v5
@@ -74,7 +74,7 @@ jobs:
   playthrough:
     needs: build
     if: success() && !inputs.device_only
-    runs-on: macos-15-intel
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:

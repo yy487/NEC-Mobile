@@ -43,14 +43,14 @@ if len(sys.argv)==3 and sys.argv[1]=='--fixtures':
         archive.writestr('disk.d88', header)
     raise SystemExit(0)
 
-def run(*args): return subprocess.check_output(list(args), text=True, timeout=60).strip()
-runtimes = json.loads(run('xcrun','simctl','list','runtimes','-j'))['runtimes']
+def run(*args, timeout=60): return subprocess.check_output(list(args), text=True, timeout=timeout).strip()
+runtimes = json.loads(run('xcrun','simctl','list','runtimes','-j',timeout=180))['runtimes']
 sdk_version=run('xcrun','--sdk','iphonesimulator','--show-sdk-version')
 sdk=tuple(int(v) for v in sdk_version.split('.')[:2])
 compatible=[r for r in runtimes if r.get('isAvailable') and '.iOS-' in r['identifier'] and int(r['version'].split('.')[0])==sdk[0] and tuple(map(int,r['version'].split('.')[:2]))<=sdk]
 if not compatible: raise SystemExit('No iOS simulator runtime matching '+sdk_version)
 runtime=max(compatible,key=lambda r:tuple(map(int,r['version'].split('.'))))
-available=json.loads(run('xcrun','simctl','list','devices','available','-j'))['devices'].get(runtime['identifier'],[])
+available=json.loads(run('xcrun','simctl','list','devices','available','-j',timeout=180))['devices'].get(runtime['identifier'],[])
 prepared=next((d for d in available if d['name'].startswith('iPhone')),None)
 created=prepared is None
 device=run('xcrun','simctl','create','NEC Mobile CI','com.apple.CoreSimulator.SimDeviceType.iPhone-16',runtime['identifier']) if created else prepared['udid']
