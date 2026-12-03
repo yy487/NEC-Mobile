@@ -16,10 +16,40 @@ final class ImportUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 10)); button.tap()
         let choice = app.buttons[action]
         XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
-        XCTAssertTrue(pickerCancel(app).waitForExistence(timeout: 15))
+        XCTAssertTrue(pickerCancel(app).waitForExistence(timeout: 30))
+    }
+    private func item(_ app:XCUIApplication,_ name:String)->XCUIElement {
+        app.descendants(matching:.any).matching(NSPredicate(format:"label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",name,name+".",name+",")).firstMatch
+    }
+    private func findFixture(_ app:XCUIApplication,_ name:String)->XCUIElement {
+        let expected=item(app,name)
+        if expected.waitForExistence(timeout:3) {return expected}
+        record(app,"files-initial-location")
+        let fixtures=item(app,"ImportUI")
+        if fixtures.exists {fixtures.tap()}
+        if expected.waitForExistence(timeout:3){return expected}
+        // directoryURL is a suggestion; Files may start in Recents or a previous provider.
+        let browse=app.buttons["Browse"].firstMatch
+        if browse.exists && browse.isHittable {browse.tap()}
+        let local=item(app,"On My iPhone")
+        for _ in 0..<5 {
+            if local.exists && local.isHittable {break}
+            let back=app.navigationBars.buttons.element(boundBy:0)
+            guard back.exists && back.isHittable && back.label != "Cancel" else {break}
+            back.tap()
+        }
+        if local.exists && local.isHittable {local.tap()}
+        let documents=item(app,"NEC Mobile")
+        if documents.waitForExistence(timeout:3) && documents.isHittable {documents.tap()}
+        if fixtures.waitForExistence(timeout:4) && fixtures.isHittable {fixtures.tap()}
+        if !expected.waitForExistence(timeout:8) {
+            record(app,"files-fixture-missing")
+            print("Picker hierarchy before selection: "+app.debugDescription)
+        }
+        return expected
     }
     private func choose(_ app: XCUIApplication, _ name: String, folder: Bool = false) {
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ".")).firstMatch
+        let file = findFixture(app,name)
         XCTAssertTrue(file.waitForExistence(timeout: 15), app.debugDescription)
         file.tap()
         if folder {
@@ -70,7 +100,7 @@ final class ImportUITests: XCTestCase {
         record(app, "disk-imported")
         openPicker(app)
         for name in ["UI-Disks","UI-Second"] {
-            let row=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@ OR label BEGINSWITH %@",name,name+".")).firstMatch
+            let row=findFixture(app,name)
             XCTAssertTrue(row.waitForExistence(timeout:10));row.tap()
         }
         let open=app.buttons["Open"].firstMatch

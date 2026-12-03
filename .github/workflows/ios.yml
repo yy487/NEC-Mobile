@@ -19,10 +19,10 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -34,7 +34,7 @@ jobs:
       - name: Build iPhone and iPad IPA
         run: python3 scripts/build_ios.py
       - name: Upload device IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: NEC-Mobile-iOS-device
           path: release/NEC-Mobile-iOS-unsigned.ipa
@@ -43,15 +43,14 @@ jobs:
         if: ${{ !inputs.device_only }}
         run: |
           mkdir -p work/ios-qa
-          git show 189584d:ios/Sources/Smoke.swift > work/ios-qa/Smoke.swift
-          git show 189584d:scripts/smoke_ios.py > scripts/smoke_ios.py
+          git show 189584daea34fa9b22670a1aa3649cdfc2df6516:ios/Sources/Smoke.swift > work/ios-qa/Smoke.swift
       - name: Build simulator app
         if: ${{ !inputs.device_only }}
-        run: python3 scripts/build_ios.py --simulator
+        run: python3 scripts/build_ios.py --simulator --flow
       - name: Exercise import, play, input, states, background recovery and storage
         if: ${{ !inputs.device_only }}
         run: python3 scripts/smoke_ios.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && !inputs.device_only
         with:
           name: iOS-playthrough
@@ -62,7 +61,7 @@ jobs:
             work/ios-import-ui/
             work/ios-smoke/
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: success() && !inputs.device_only
         with:
           name: NEC-Mobile-iOS
@@ -70,7 +69,7 @@ jobs:
             release/NEC-Mobile-iOS-unsigned.ipa
             release/NEC-Mobile-iOS-simulator.zip
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: iOS-build-diagnostics
