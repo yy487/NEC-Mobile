@@ -57,35 +57,41 @@ final class FontResources {
     List<Candidate> list() throws IOException {
         retainLegacy();
         List<Candidate> result = new ArrayList<>();
-        for (String source : new String[]{"manual", "game", "legacy"}) {
+        for (String source : new String[]{"manual", "game", "legacy", "global", "bundled"})
+            for (Candidate item : candidates(source, true)) {
+                String error = null;
+                try { normalized(item.id); } catch (IOException failure) { error = failure.getMessage(); }
+                result.add(new Candidate(item.id, item.name, item.source, error));
+            }
+        return result;
+    }
+    private List<Candidate> candidates(String source, boolean labels) throws IOException {
+        List<Candidate> result = new ArrayList<>();
+        if (source.equals("bundled")) {
+            result.add(new Candidate("bundled/font.rom", "font.rom", "内置字库", null));
+        } else if (!source.equals("global")) {
             File folder = new File(originals, source);
             File[] files = folder.listFiles(file -> file.isFile() && file.getName().matches("(?i).+\\.(bmp|rom)"));
-            if (files == null) continue;
+            if (files == null) return result;
             Arrays.sort(files, Comparator.comparingInt((File file) -> file.getName().equalsIgnoreCase("freecg98.bmp") ? 0 : file.getName().equalsIgnoreCase("font.bmp") ? 1 : 2).thenComparing(File::getName));
             for (File file : files) {
                 String display = file.getName();
                 File label = new File(file + ".label");
-                if (label.isFile() && label.length() <= 1024) display = new String(read(label), StandardCharsets.UTF_8);
-                result.add(candidate(source + "/" + file.getName(), display,
-                        source.equals("manual") ? "游戏手选" : source.equals("game") ? "游戏包自带" : "已有游戏字库"));
+                if (labels && label.isFile() && label.length() <= 1024) display = new String(read(label), StandardCharsets.UTF_8);
+                result.add(new Candidate(source + "/" + file.getName(), display,
+                        source.equals("manual") ? "游戏手选" : source.equals("game") ? "游戏包自带" : "已有游戏字库", null));
             }
-        }
-        File[] globals = global.listFiles(File::isFile);
-        if (globals != null) {
+        } else {
+            File[] globals = global.listFiles(File::isFile);
+            if (globals == null) return result;
             Arrays.sort(globals, Comparator.comparing(File::getName));
             for (File file : globals) if (file.getName().equalsIgnoreCase("font.rom") || bitmap(file)) {
                 File label = new File(file + ".label");
-                String display = label.isFile() && label.length() <= 1024 ? new String(read(label), StandardCharsets.UTF_8) : file.getName();
-                result.add(candidate("global/" + file.getName(), display, "全局导入"));
+                String display = labels && label.isFile() && label.length() <= 1024 ? new String(read(label), StandardCharsets.UTF_8) : file.getName();
+                result.add(new Candidate("global/" + file.getName(), display, "全局导入", null));
             }
         }
-        result.add(candidate("bundled/font.rom", "font.rom", "内置字库"));
         return result;
-    }
-    private Candidate candidate(String id, String name, String source) {
-        String error = null;
-        try { normalized(id); } catch (IOException failure) { error = failure.getMessage(); }
-        return new Candidate(id, name, source, error);
     }
     private static byte[] read(File file) throws IOException {
         try (InputStream input = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -156,20 +162,20 @@ final class FontResources {
         } catch (IOException error) { file.delete(); throw error; }
     }
     String prepare(String selected) throws IOException {
-        List<Candidate> candidates = list();
-        Candidate chosen = null;
+        byte[] data = null;
         String warning = "";
         if (selected != null && !selected.isEmpty()) {
-            for (Candidate candidate : candidates) if (candidate.id.equals(selected)) {
-                if (candidate.error == null) chosen = candidate;
-                else warning = "所选字库不可用，已使用可用字库：" + candidate.error;
-            }
-            if (chosen == null && warning.isEmpty()) warning = "所选字库文件已移除，已使用可用字库";
+            try { data = normalized(selected); }
+            catch (IOException failure) { warning = "所选字库不可用，已使用可用字库：" + failure.getMessage(); }
         }
-        if (chosen == null) for (Candidate candidate : candidates)
-            if (!candidate.id.startsWith("manual/") && candidate.error == null) { chosen = candidate; break; }
-        if (chosen == null) throw new IOException("没有可用的 PC-98 字库");
-        byte[] data = normalized(chosen.id);
+        for (String source : new String[]{"game", "legacy", "global", "bundled"}) {
+            if (data != null) break;
+            for (Candidate candidate : candidates(source, false)) {
+                if (candidate.id.equals(selected)) continue;
+                try { data = normalized(candidate.id); break; } catch (IOException ignored) { }
+            }
+        }
+        if (data == null) throw new IOException("没有可用的 PC-98 字库");
         String filename = bitmapHeader(data) ? "font.bmp" : "font.rom";
         runtime.mkdirs();
         write(new ByteArrayInputStream(data), new File(runtime, filename));

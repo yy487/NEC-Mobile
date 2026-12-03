@@ -278,7 +278,9 @@ final class BootEnvironment {
         for (Library.Disk disk : game.media) {
             GameLibrary.GeneratedMedia generated = game.generatedMedia.get(disk.file.getName());
             if (generated != null && generated.role.equals("installed") && generated.template.equals("freedos") &&
-                    generated.configuration.equals(signature) && disk.file.isFile()) { applyInstalled(game, disk, entry, facts.size()); return; }
+                    generated.configuration.equals(signature) && disk.file.isFile()) {
+                applyInstalled(game, disk, entry, facts.size()); return;
+            }
         }
         File directory = library.directory(game);
         File stage = new File(directory, "dos-install-" + UUID.randomUUID());
@@ -309,13 +311,12 @@ final class BootEnvironment {
             List<String> hosts = new ArrayList<>(); List<byte[]> names = new ArrayList<>();
             for (JSONObject file : files.values()) { hosts.add(file.getString("host")); names.add(oem(file.getString("path")).getBytes(DosLibrary.OEM)); }
             File template = asset("boot/freedos-v2.hdi", "freedos-v2.hdi");
-            String startup = "@ECHO OFF\r\nA:\r\nCD \\NECGAME\r\nA:\\NECGAME\\" + entry.replace('/','\\') + "\r\n";
             String autoexec = new String(Native.dosAutoexec(template.getAbsolutePath()), DosLibrary.OEM).replace("\u001a", "") + "\r\nA:\\NECMOB\\START.BAT\r\n";
-            Native.buildDosDisk(template.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), startup.getBytes(DosLibrary.OEM), autoexec.getBytes(DosLibrary.OEM));
+            Native.buildDosDisk(template.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), installedStartup(entry), autoexec.getBytes(DosLibrary.OEM));
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             Library.Disk installed = new Library.Disk("游戏硬盘 · FreeDOS(98)", target);
             game.media.add(installed);
-            game.generatedMedia.put(target.getName(), new GameLibrary.GeneratedMedia("installed", "freedos", 1, signature));
+            game.generatedMedia.put(target.getName(), new GameLibrary.GeneratedMedia("installed", "freedos", 2, signature));
             applyInstalled(game, installed, entry, facts.size());
         } finally {
             temporary.delete();
@@ -323,6 +324,23 @@ final class BootEnvironment {
             if (staged != null) for (File file : staged) file.delete();
             stage.delete();
         }
+    }
+    private static byte[] installedStartup(String entry) {
+        String path = "\\NECGAME\\" + entry.replace('/', '\\');
+        return ("@ECHO OFF\r\nA:\r\nCD " + path.substring(0, path.lastIndexOf('\\')) + "\r\nA:" + path + "\r\n").getBytes(DosLibrary.OEM);
+    }
+    void upgradeInstalled(GameLibrary.Game game, LaunchMedia.Ref hard) throws Exception {
+        if (hard == null) return;
+        GameLibrary.GeneratedMedia record = game.generatedMedia.get(hard.file);
+        if (record == null || !record.role.equals("installed") || record.version >= 2) return;
+        String entry = record.configuration.split("\n", 2)[0];
+        if (entry.contains("/")) {
+            File disk = game.disk(hard.file).file;
+            String previous = "@ECHO OFF\r\nA:\r\nCD \\NECGAME\r\nA:\\NECGAME\\" + entry.replace('/', '\\') + "\r\n";
+            Native.updateInstalledStartup(disk.getAbsolutePath(), previous.getBytes(DosLibrary.OEM), installedStartup(entry));
+        }
+        library.updateGame(game.id, current -> current.generatedMedia.put(hard.file,
+                new GameLibrary.GeneratedMedia(record.role, record.template, 2, record.configuration)));
     }
     private void applyInstalled(GameLibrary.Game game, Library.Disk disk, String entry, int disks) {
         game.first = game.second = ""; game.firstIndex = game.secondIndex = 0;

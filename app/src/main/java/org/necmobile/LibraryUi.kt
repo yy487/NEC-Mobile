@@ -65,6 +65,16 @@ internal class LibraryUi(private val activity: MainActivity) {
     private var importOpen by mutableStateOf(false)
     private var imageNames by mutableStateOf<List<String>>(emptyList())
     private var importName by mutableStateOf("")
+    private var defaultName by mutableStateOf("")
+    private var manualName by mutableStateOf(false)
+    private val preferences = activity.getSharedPreferences("library-ui", 0)
+    private var welcome by mutableStateOf(!preferences.getBoolean("guideSeen",false))
+    private var guideStep by mutableIntStateOf(-1)
+    var checkingUpdates by mutableStateOf(false)
+    var updateStatus by mutableStateOf(ReleaseUpdates.prefs(activity).getString("status","").orEmpty())
+    fun openUpdates() { page = "updates" }
+    fun openGuide() { page = "settings"; guideStep = 0 }
+    private fun finishWelcome() { welcome=false; preferences.edit().putBoolean("guideSeen",true).apply() }
     private var storageUsage by mutableStateOf<AppStorage.Usage?>(null)
     private var storageMessage by mutableStateOf("")
     private var importRevision by mutableIntStateOf(0)
@@ -80,10 +90,10 @@ internal class LibraryUi(private val activity: MainActivity) {
     fun showError(message: String?) { errorMessage = message ?: "操作未完成" }
     fun showDocument(title: String, text: String) { document = title to text }
     fun openPlatformSettings() { page = "settings" }
-    fun openImport() { imageNames = emptyList(); importName = ""; importOpen = true }
-    fun imagesSelected(names: List<String>) {
+    fun openImport() { imageNames = emptyList(); importName = ""; defaultName=""; manualName=false; importOpen = true }
+    fun imagesSelected(names: List<String>, suggested: String) {
         imageNames = names; importOpen = true
-        if (importName.isBlank()) importName = names.firstOrNull()?.substringBeforeLast('.') ?: ""
+        defaultName=suggested; if (!manualName || importName.isBlank()) importName=suggested
     }
     fun importFinished() { importOpen = false; imageNames = emptyList(); importRevision++ }
     fun showStorage(usage: AppStorage.Usage, message: String) { storageUsage = usage; storageMessage = message }
@@ -182,16 +192,18 @@ internal class LibraryUi(private val activity: MainActivity) {
         document?.let { (title, text) ->
             Sheet(title, { document = null }) { SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall) } }
         }
-        storageUsage?.let { usage ->
-            Sheet("数据占用 · PC-88 与 PC-98", { storageUsage = null }) {
-                if (storageMessage.isNotEmpty()) Text(storageMessage, color = LibraryAccent)
-                Text(usage.describe(activity))
-                if (usage.uncompressedStates > 0) {
-                    Text("未压缩的即时档 ${android.text.format.Formatter.formatFileSize(activity, usage.uncompressedStates)}", color = LibraryMuted, style = MaterialTheme.typography.bodySmall)
-                    Button(shape = RoundedCornerShape(12.dp), onClick = { storageUsage = null; activity.compressStates() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("压缩已有即时档") }
+        if(welcome) AlertDialog(onDismissRequest={finishWelcome()},title={Text("第一次使用 NEC Mobile？")},text={Text("用四步了解导入、换盘、操作与保存。以后可在设置中重新查看。")},confirmButton={TextButton(onClick={finishWelcome();openGuide()}){Text("开始引导")}},dismissButton={TextButton(onClick={finishWelcome()}){Text("跳过")}})
+        if(guideStep>=0) {
+            val steps=listOf("选择平台与游戏" to "先切到 PC-98 或 PC-88，再点添加游戏。同款游戏的多张软盘放在一条记录中。文件夹默认使用文件夹名，也可以手动命名。",
+                "选择启动盘与换盘" to "软驱 A 通常放启动盘，B 可放第二张。游戏要求换盘时，打开工具球的换盘菜单并选择指定软驱。DOS 游戏目录可在 PC-98 库建立专用硬盘。",
+                "操作与资源" to "滑动可输入方向，轻触确认；鼠标模式下滑动移动光标。工具球可打开键盘。游戏管理中可选择字体、声卡和 SF2 音色库。",
+                "保存、清理与更新" to "退出或切后台保存自动会话。手动档和快速档独立，存档面板可写备注。游戏内保存写入磁盘，可在游戏管理中导出。底栏可查看存储明细及新版本。")
+            Sheet("新手引导 · "+(guideStep+1)+"/"+steps.size,{guideStep=-1}) {
+                Text(steps[guideStep].first,style=MaterialTheme.typography.titleMedium);Text(steps[guideStep].second)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick={guideStep--},enabled=guideStep>0){Text("上一步")}
+                    Button(onClick={guideStep=if(guideStep+1==steps.size) -1 else guideStep+1}){Text(if(guideStep==steps.lastIndex)"完成" else "下一步")}
                 }
-                Text("导入游戏后，应用保留独立可写磁盘。清理可移除已转入 HDI 的源目录、中断导入和失去槽位引用的存档文件。", color = LibraryMuted, style = MaterialTheme.typography.bodySmall)
-                if (usage.temporary > 0) Button(shape = RoundedCornerShape(12.dp), onClick = { storageUsage = null; activity.cleanStorage() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("清理残留") }
             }
         }
     }
@@ -236,10 +248,10 @@ internal class LibraryUi(private val activity: MainActivity) {
             Column(Modifier.background(Color(0xff1c231f)).navigationBarsPadding()) {
                 HorizontalDivider(color = LibraryLine)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    for ((tab, title, symbol) in listOf(Triple("library", "游戏库", LibrarySymbol.Library), Triple("updates", "最近更新", LibrarySymbol.Book), Triple("settings", "设置", LibrarySymbol.Settings))) {
+                    for ((tab, title, symbol) in listOf(Triple("library", "游戏库", LibrarySymbol.Library), Triple("updates", if(updateStatus.startsWith("可更新")) "有新版本" else "最近更新", LibrarySymbol.Book), Triple("storage", "存储清理", LibrarySymbol.Folder), Triple("settings", "设置", LibrarySymbol.Settings))) {
                         val selected = page == tab
                         Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(10.dp))
-                            .selectable(selected, enabled = !activity.isWorking(), role = Role.Tab, onClick = { page = tab }),
+                            .selectable(selected, enabled = !activity.isWorking(), role = Role.Tab, onClick = { page = tab; if(tab=="storage") activity.storage() }),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Box(Modifier.size(59.dp, 27.dp).background(if (selected) Color(0xff344635) else Color.Transparent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                                 LibraryIcon(symbol, tint = if (selected) LibraryAccent else LibraryMuted)
@@ -253,6 +265,7 @@ internal class LibraryUi(private val activity: MainActivity) {
             when (page) {
                 "settings" -> PlatformSettings(platform, Modifier.padding(padding))
                 "updates" -> Updates(Modifier.padding(padding))
+                "storage" -> Storage(Modifier.padding(padding))
                 else -> Games(platform, query, queryChanged, filter, filterChanged, list, Modifier.padding(padding))
             }
         }
@@ -395,18 +408,66 @@ internal class LibraryUi(private val activity: MainActivity) {
                 HorizontalDivider(color = LibraryLine)
                 SettingRow(LibrarySymbol.Audio, "手机音频输出", "采样率与缓冲", "跟随系统") { activity.openPlatformSetting("audio") }
             }
-            Section("数据管理") {
-                SettingRow(LibrarySymbol.Folder, "数据占用与清理", "磁盘、存档、资源和历史残留") { activity.openPlatformSetting("storage") }
-            }
             Section("帮助") {
-                SettingRow(LibrarySymbol.Book, "使用说明") { activity.openPlatformSetting("guide") }
+                SettingRow(LibrarySymbol.Book, "新手引导", "导入、换盘、操作与存档") { openGuide() }
                 HorizontalDivider(color = LibraryLine)
                 SettingRow(LibrarySymbol.Book, "来源与许可") { activity.openPlatformSetting("license") }
             }
             Text("NEC Mobile · ${BuildConfig.VERSION_NAME}", color = LibraryMuted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
         }
     }
+    @Composable private fun Storage(modifier: Modifier) {
+        val usage=storageUsage
+        val categories=listOf("游戏磁盘","字库、音源与系统模板","即时存档","可清理残留","其他数据","缓存")
+        val colors=listOf(LibraryAccent,Color(0xffb8a778),Color(0xff90b7ca),Color(0xffd69b81),Color(0xff87978e),Color(0xff708175))
+        fun size(n:Long)=android.text.format.Formatter.formatFileSize(activity,n)
+        var category by remember { mutableStateOf("") }; var owner by remember { mutableStateOf("") }
+        var confirm by remember { mutableStateOf(false) }
+        val totals=remember(usage){categories.map { c->usage?.details?.get(c)?.values?.sumOf { rows->rows.sumOf { it.bytes } } ?: 0L }}
+        val selected=usage?.details?.get(category).orEmpty()
+        fun back(){if(owner.isNotEmpty()) owner="" else category=""}
+        BackHandler(category.isNotEmpty()&&!activity.isWorking()){back()}
+        LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            item {
+                if(category.isNotEmpty()) TextButton(onClick={back()}){Text("‹ "+if(owner.isNotEmpty()) category else "存储清理")}
+                Text(owner.ifEmpty{category.ifEmpty{"存储清理"}},style=MaterialTheme.typography.headlineLarge)
+                if(activity.isWorking()) Working()
+                if(storageMessage.isNotEmpty()) Text(storageMessage,color=LibraryAccent)
+            }
+            if(category.isEmpty()){
+                item {
+                    Text("应用数据合计  "+size(totals.sum()),style=MaterialTheme.typography.titleMedium)
+                    if(usage!=null) Text("设备可用  "+size(usage.available),style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
+                    Row(Modifier.fillMaxWidth().padding(vertical=10.dp).height(10.dp).clip(RoundedCornerShape(5.dp))){
+                        totals.forEachIndexed { i,n->if(n>0) Spacer(Modifier.fillMaxHeight().weight(n.toFloat()/totals.sum()).background(colors[i])) }
+                    }
+                }
+                items(categories.size){i->SettingRow(LibrarySymbol.Folder,categories[i],value=size(totals[i])) {category=categories[i];owner=""}}
+                item { Text("统计应用内副本的文件大小。手机“下载”中的原始镜像单独占用空间。",color=LibraryMuted,style=MaterialTheme.typography.bodySmall) }
+            } else if(owner.isEmpty()) {
+                if(category=="可清理残留" && selected.isNotEmpty()) item { Button(onClick={confirm=true},enabled=!activity.isWorking()){Text("清理列出的残留")} }
+                if(category=="即时存档" && selected.isNotEmpty()) item {
+                    FilledTonalButton(onClick={activity.compressStates()},enabled=!activity.isWorking()){Text("深度压缩已有存档")}
+                    Text("逐槽处理，仅保留较小的结果；平时游玩仍使用快速压缩。",style=MaterialTheme.typography.bodySmall)
+                }
+                if(selected.isEmpty()) item{Text("此分类暂无文件",color=LibraryMuted)}
+                items(selected.entries.sortedByDescending{it.value.sumOf{row->row.bytes}}){ group->
+                    SettingRow(LibrarySymbol.Folder,group.key,value=size(group.value.sumOf{it.bytes})){owner=group.key}
+                }
+            } else {
+                items(selected[owner].orEmpty().sortedByDescending{it.bytes}){row->
+                    Row(Modifier.fillMaxWidth().padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(row.name,Modifier.weight(1f));Text(size(row.bytes),color=LibraryMuted)
+                    }; HorizontalDivider(color=LibraryLine)
+                }
+            }
+        }
+        if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("清理历史残留？")},text={Text("本次扫描可清理 "+size(totals[3])+"。将重新核对文件后移除。")},confirmButton={TextButton(onClick={confirm=false;category="";activity.cleanStorage()}){Text("清理")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
+    }
     @Composable private fun Updates(modifier: Modifier) {
+        val prefs=ReleaseUpdates.prefs(activity)
+        var enabled by remember { mutableStateOf(prefs.getBoolean("enabled",true)) }
+        var mirror by remember { mutableStateOf(prefs.getString("feed","").orEmpty()) }
         var notes by remember { mutableStateOf<List<Pair<String, List<String>>>?>(null) }
         var loadError by remember { mutableStateOf("") }
         LaunchedEffect(Unit) {
@@ -428,6 +489,25 @@ internal class LibraryUi(private val activity: MainActivity) {
                 Text("当前版本 ${BuildConfig.VERSION_NAME}", color = LibraryMuted, style = MaterialTheme.typography.bodySmall)
             }
             if (notes == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            item { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) { Text("联网自动检查",Modifier.weight(1f)); Switch(enabled,{enabled=it; activity.enableUpdates(it)}) }
+                if(updateStatus.isNotBlank()) Text(updateStatus,color=LibraryAccent)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick={activity.checkUpdates(true)},enabled=!checkingUpdates){Text(if(checkingUpdates)"检查中…" else "检查更新")}
+                    val download=prefs.getString("download","").orEmpty()
+                    if(download.isNotEmpty()) Button(onClick={activity.openDownload(download)}){Text("下载 APK")}
+                }
+                val alternate=prefs.getString("mirror","").orEmpty()
+                if(alternate.isNotEmpty()) TextButton(onClick={activity.openDownload(alternate)}){Text("备用下载")}
+                var sources by remember { mutableStateOf(false) }
+                TextButton(onClick={sources=!sources}){Text("更新源与通知")}
+                if(sources) {
+                    Text("默认使用 GitHub Release，连接失败时尝试官网。可优先使用发行方提供的 HTTPS 镜像清单。",style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(mirror,{mirror=it},singleLine=true,label={Text("镜像清单 URL（可留空）")},modifier=Modifier.fillMaxWidth())
+                    TextButton(onClick={prefs.edit().putString("feed",mirror.trim()).apply();activity.checkUpdates(true)},enabled=mirror.isBlank()||ReleaseUpdates.https(mirror.trim())){Text("保存并检查")}
+                    if(enabled) TextButton(onClick={activity.enableUpdates(true)}){Text("启用系统更新提醒")}
+                }
+            } }
             if (loadError.isNotEmpty()) item { Text("更新日志读取失败 · $loadError", color = MaterialTheme.colorScheme.error) }
             items(notes.orEmpty(), key = { it.first }) { (version, paragraphs) ->
                 Section(version) {
@@ -513,9 +593,12 @@ internal class LibraryUi(private val activity: MainActivity) {
                 LibraryIcon(LibrarySymbol.Folder); Spacer(Modifier.width(7.dp)); Text("选择镜像")
             }
             Text(if (imageNames.isEmpty()) "未选择文件" else imageNames.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = LibraryMuted)
-            OutlinedTextField(importName, { importName = it }, label = { Text("游戏名称") }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !activity.isWorking())
+            Row(verticalAlignment=Alignment.CenterVertically){Text("手动填写游戏名",Modifier.weight(1f));Switch(manualName,{manualName=it})}
+            if(manualName) OutlinedTextField(importName, { importName = it.take(80) }, label = { Text("游戏名称") }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !activity.isWorking())
+            else if(defaultName.isNotEmpty()) Text("游戏库名称 · "+defaultName)
             if (activity.isWorking()) Working()
-            Button(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.importImages(importName) }, enabled = imageNames.isNotEmpty() && importName.isNotBlank() && importName.length <= 80 && !activity.isWorking(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("添加到游戏库") }
+            val title=if(manualName) importName else defaultName
+            Button(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.importImages(title) }, enabled = imageNames.isNotEmpty() && title.isNotBlank() && !activity.isWorking(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("添加到游戏库") }
             HorizontalDivider(color = LibraryLine)
             val choices = if (platform == 98) listOf("磁盘游戏文件夹", "磁盘游戏 ZIP", "DOS 游戏目录", "DOS 游戏 ZIP") else listOf("游戏文件夹", "游戏 ZIP")
             choices.forEachIndexed { index, title ->
@@ -649,6 +732,9 @@ internal class LibraryUi(private val activity: MainActivity) {
         }
     }
     @Composable private fun DosWizard(draft: DosLibrary.Draft) {
+        var manual by remember(draft.game.id){mutableStateOf(false)}
+        val original=remember(draft.game.id){draft.game.name.take(80)}
+        var name by remember(draft.game.id){mutableStateOf(original)}
         var templateId by remember(draft.game.id) { mutableStateOf(activity.preferredDosTemplate()) }
         val selected = dosTemplates.firstOrNull { it.file.name == templateId } ?: dosTemplates.firstOrNull()
         var entry by remember(draft.game.id) { mutableStateOf(draft.executables.first()) }
@@ -659,7 +745,8 @@ internal class LibraryUi(private val activity: MainActivity) {
         Sheet("建立 DOS 游戏硬盘", {
             if (!activity.isWorking()) { activity.discardDos(draft); dosDraft = null }
         }) {
-                Text(draft.game.name, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment=Alignment.CenterVertically){Text("手动填写游戏名",Modifier.weight(1f));Switch(manual,{manual=it})}
+                if(manual) OutlinedTextField(name,{name=it.take(80)},label={Text("游戏名称")},singleLine=true) else Text(original,style=MaterialTheme.typography.titleMedium)
                 Text("${draft.entries.size} 个文件项目 · ${draft.bytes / 1048576} MB", style = MaterialTheme.typography.bodySmall)
                 if (dosTemplates.isNotEmpty()) SettingChoice("启动环境", selected?.name ?: "选择模板", dosTemplates.map { it.name + " · " + it.info }) { templateId = dosTemplates[it].file.name }
                 if (selected?.builtin == true) Text("已准备内置 DOS，将为这款游戏建立独立硬盘。", style = MaterialTheme.typography.bodySmall)
@@ -679,7 +766,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                 if (activity.isWorking()) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { activity.discardDos(draft); dosDraft = null }, enabled = !activity.isWorking(), modifier = Modifier.weight(1f)) { Text("取消") }
-                    Button(shape = RoundedCornerShape(12.dp), onClick = { selected?.let { activity.finishDos(draft, it, entry, directory, drive, initialization) } }, enabled = selected != null && !activity.isWorking(), modifier = Modifier.weight(1f)) { Text("建立硬盘") }
+                    Button(shape = RoundedCornerShape(12.dp), onClick = { draft.game.name=if(manual) name.trim() else original; selected?.let { activity.finishDos(draft, it, entry, directory, drive, initialization) } }, enabled = selected != null && (!manual || name.isNotBlank()) && !activity.isWorking(), modifier = Modifier.weight(1f)) { Text("建立硬盘") }
                 }
         }
     }

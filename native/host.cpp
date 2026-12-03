@@ -175,15 +175,18 @@ void audio(const int16_t* samples, size_t frames, unsigned rate) {
     }
     audioWrite.store(write + count, std::memory_order_release);
 }
-void video(const uint32_t* pixels, unsigned width, unsigned height) {
-    if (!width || !height || width > 2048 || height > 2048) return;
+bool wantVideo(unsigned width, unsigned height) {
+    if (!width || !height || width > 2048 || height > 2048) return false;
     videoGeometry.store((width << 16) | height);
     if (!frameReceived.exchange(true)) message("Running");
     if (fullSpeed) {
         auto now = std::chrono::steady_clock::now();
-        if (now - lastVideo < std::chrono::microseconds(16667)) return;
+        if (now - lastVideo < std::chrono::microseconds(16667)) return false;
         lastVideo = now;
     }
+    return true;
+}
+void video(const uint32_t* pixels, unsigned width, unsigned height) {
     std::lock_guard<std::mutex> lock(windowMutex);
     if (!window) return;
     if (videoWidth != width || videoHeight != height) {
@@ -282,8 +285,9 @@ void run(int platform, std::string directory, std::string disk, std::string seco
     auto restoreSession=[&](const std::string& folder) -> std::string {
         SnapshotMeta target;
         MidiSynth checkMidi;
-        if (!target.read(folder+"/host.bin") || !checkMidi.load(folder+"/midi.bin") || !core->checkState((folder+"/machine.bin").c_str())) return "State is incomplete or incompatible";
-        if (target.platform!=current.platform || target.mode!=current.mode || target.directory!=directory || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
+        if (!target.read(folder+"/host.bin") || target.platform != current.platform || target.directory != directory || !checkMidi.load(folder+"/midi.bin")) return "State is incomplete or incompatible";
+        if (target.mode!=current.mode || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
+        if (!core->checkState((folder+"/machine.bin").c_str())) return "State is incomplete or incompatible";
         for (const auto& path:target.media) if (!path.empty() && access(path.c_str(),R_OK)) return "State disk is missing";
         if (!hardDiskPath.empty() && access(hardDiskPath.c_str(),R_OK)) return "State disk is missing";
         if (!target.media[0].empty() && target.media[0]==target.media[1] && target.indices[0]==target.indices[1]) return "State contains duplicate disks";
@@ -311,6 +315,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
     std::deque<Command> pending;
     try {
         configuration=readMachineConfig(directory.c_str());
+        const bool shortDirections = platform == 98 && machineText(configuration, "startup_direction_frames", "1") != "8";
         if (platform == 98) {
             hardDiskPath = machineText(configuration, "startup_hard_disk", hardDiskPath.c_str());
             initialFloppyA = machineText(configuration, "startup_floppy_a", initialFloppyA.c_str());
@@ -341,7 +346,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 __android_log_write(ANDROID_LOG_WARN, "NECMobile", text);
                 std::lock_guard<std::mutex> lock(statusMutex);
                 startupWarning = text;
-            }})) {
+            }, wantVideo})) {
             std::lock_guard<std::mutex> lock(statusMutex);
             throw std::runtime_error(status == "Starting core..." ? "Core initialization failed. Check the selected platform, ROMs and disk." :
                                      "Core initialization failed: " + status);
@@ -484,7 +489,8 @@ void run(int platform, std::string directory, std::string disk, std::string seco
             for (size_t i = 0; i < held.size(); ++i) {
                 // Control taps must span the slower polling intervals in old game menus.
                 bool control = i == 13 || i == 32 || (i >= 256 && i <= 265) || (i >= 273 && i <= 276);
-                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], control ? 8 : 2, control ? 2 : 1);
+                bool shortTap = shortDirections && (i == 258 || i == 260 || i == 262 || i == 264 || (i >= 273 && i <= 276));
+                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], shortTap ? 1 : control ? 8 : 2, control && !shortTap ? 2 : 1);
                 if (state != held[i]) { held[i] = state; core->key(i, state); }
             }
             for (size_t i = 0; i < buttonChanges.size(); ++i) {

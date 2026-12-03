@@ -45,6 +45,7 @@ public:
         pixels.resize(w * h);
     }
     void DrawScreen(const Region&) override {
+        if (!m88host.wantVideo(width, height)) return;
         for (size_t i = 0; i < indexed.size(); ++i) pixels[i] = colors[indexed[i]];
         if (m88host.video) m88host.video(pixels.data(), width, height);
     }

@@ -21,3 +21,7 @@ The committed snapshot supports local builds without a network request. The Page
 `.github/workflows/site.yml` deploys from `main` through GitHub Pages with **Source: GitHub Actions**. The configured URL is `https://yy487.github.io/NEC-Mobile/`. Base URL and public origin are defined in `astro.config.mjs` and `src/lib/site.ts`.
 
 Page content is in `content/`, interface text in `src/lib/copy.ts`, and the shared layout in `src/layouts/Layout.astro`. Compatibility records describe observed progress, not inferred support for every title. The control demonstration is a browser-local illustration; downloads point directly to GitHub release assets.
+
+## Optional regional download mirror
+
+The mobile clients can read the official Pages endpoint `releases.json` or a publisher-operated HTTPS mirror. To mirror stable APK and IPA assets to an S3-compatible bucket, set repository variables `NEC_MIRROR_ENDPOINT`, `NEC_MIRROR_REGION`, `NEC_MIRROR_BUCKET`, `NEC_MIRROR_PUBLIC_URL` (the public bucket or CDN base URL), and secrets `NEC_MIRROR_ACCESS_KEY` and `NEC_MIRROR_SECRET_KEY`. Enable `NEC_MIRROR_ENABLED=true` and run the website workflow once. Published Release events then copy new assets and publish the manifest last. The mobile setting accepts `<public-base>/nec-mobile/releases.json`. The bucket credentials need list and put access for this prefix. CI-only artifacts become available to clients after a maintainer attaches the installation package to a stable GitHub Release.

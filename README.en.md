@@ -6,10 +6,10 @@
 
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-**v1.0 stable release**, for **ARM64 devices running Android 8.0 or later**.
+**v1.1.0 stable release**, for **ARM64 devices running Android 8.0 or later**.
 
-- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-builtin-bios-arm64.apk)
-- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
+- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-builtin-bios-arm64.apk)
+- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -50,7 +50,7 @@ Menu labels below match the app's Chinese interface.
 
 1. Install the APK and use the top **PC-88 / PC-98** selector. The app remembers the last platform.
 2. The app prepares default boot firmware and fonts. The bundled-BIOS APK also prepares N88-BASIC. Import game-specific firmware through **设置 → 系统 ROM / 字库**, or include it in the game's folder or ZIP.
-3. Use **添加游戏 → 选择镜像** to select a game's disk set and enter its name. Folder, ZIP, and PC-98 DOS-directory import options are also available.
+3. Use **添加游戏 → 选择镜像** to select a game's disks together. Accept the suggested name or enter your own. You can also import a folder, ZIP, or PC-98 DOS directory.
 4. Use the list's play button to start, then choose resume or restart when a session exists. Tap a title or its menu to manage the game. Edit **启动环境与盘位** for PC-98, or **默认盘位** for PC-88. Floppy A, floppy B, and the hard disk have independent slots and a selectable boot device.
 
 The app stores game progress in imported disk copies. The recent-game card offers resume or startup.
@@ -96,7 +96,7 @@ The list contains floppy disks imported for that game. For a D88 file containing
 
 Open **菜单 → 即时存档 / 读档** to manage six manual slots, the quick slot, and the automatic session slot. You can load an existing state after starting the game again.
 
-Manual, quick, and automatic states use fast streaming compression. Older states remain readable and are compressed after a successful load. After exiting the game, use **设置 → 数据占用与清理 → 压缩已有即时档** to compress existing slots and see the space reclaimed. Saving and loading briefly use uncompressed temporary files, which are removed when the operation finishes.
+Manual, quick, and automatic states use fast streaming compression. Older states remain readable and are compressed after a successful load. After exiting the game, open **存储清理 → 即时存档 → 深度压缩已有存档** to compact existing snapshots and see the space saved. Each snapshot can have its own note.
 
 A save state contains the CPU, memory, device state, mounted disk selection, and MIDI channels. Loading a state combines the restored machine state with the disks' current contents. The game's own save function writes progress to the disk copies.
 
@@ -112,7 +112,7 @@ Backgrounding and normal exit automatically save the session. The next **启动*
 
 Cards show accumulated foreground running time. Pauses, menus, state operations, and background time are excluded. The in-game menu also shows the current session's duration. Existing games begin accumulating time after this update.
 
-Open **设置 → 数据占用与清理** to view disk, state, resource, template, and temporary-file usage. Successful DOS-to-HDI imports remove their staged source files, and overwriting a state reclaims its old snapshot. The cleanup action removes historical import copies, abandoned imports, and unreferenced snapshots.
+Open **存储清理** to view disk, state, resource, template, and temporary-file usage. Successful DOS-to-HDI imports remove their staged source files, and overwriting a state reclaims its old snapshot. The cleanup action removes historical import copies, abandoned imports, and unreferenced snapshots.
 
 ## Machine, sound, and MIDI settings
 

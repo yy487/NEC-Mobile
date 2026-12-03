@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -36,10 +35,11 @@ static unsigned (*readMouseCounter)();
 static void (*configureMedia)(const char*, const char*, bool);
 static void (*completeMedia)();
 static const char* (*floppyPath)(unsigned);
+static bool (*hardDiskMounted)(const char*);
 static NecHost host{};
 static std::string systemDirectory, saveDirectory;
 static std::map<std::string, std::string> options;
-static std::set<std::string> media;
+static std::string mountedHardDisk;
 static std::array<bool, RETROK_LAST> keys{};
 static retro_disk_control_callback disks{};
 static retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -140,7 +140,7 @@ static bool environment(unsigned command, void* data) {
     }
 }
 static void video(const void* data, unsigned width, unsigned height, size_t pitch) {
-    if (!data || !width || !height || width > 2048 || height > 2048) return;
+    if (!data || !host.wantVideo(width, height)) return;
     pixels.resize(size_t(width) * height);
     for (unsigned y = 0; y < height; ++y) {
         auto* row = static_cast<const uint8_t*>(data) + y * pitch;
@@ -179,8 +179,10 @@ static int16_t input(unsigned, unsigned device, unsigned, unsigned id) {
 }
 static bool flush() {
     bool result = fflush(nullptr) == 0;
-    for (const auto& path : media) {
-        int fd = ::open(path.c_str(), O_RDONLY);
+    for (int drive = -1; drive < 2; ++drive) {
+        const char* path = drive < 0 ? mountedHardDisk.c_str() : floppyPath(drive);
+        if (!path || !*path) continue;
+        int fd = ::open(path, O_RDONLY);
         if (fd < 0) { result = false; continue; }
         if (fsync(fd)) result = false;
         ::close(fd);
@@ -189,9 +191,9 @@ static bool flush() {
 }
 static void closeCore() {
     if (library) {
+        if (loaded && floppyPath) flush();
         if (loaded) p_retro_unload_game();
         if (initialized) p_retro_deinit();
-        flush();
         dlclose(library);
     }
     library = nullptr;
@@ -204,7 +206,7 @@ static void closeCore() {
     configureMedia = nullptr;
     loaded = initialized = false;
     disks = {};
-    media.clear();
+    mountedHardDisk.clear();
     keys.fill(false);
 }
 static bool openCore(const char* directory, const char* disk, const char* secondDisk, int mode, NecHost callbacks) {
@@ -253,7 +255,8 @@ static bool openCore(const char* directory, const char* disk, const char* second
     configureMedia = reinterpret_cast<decltype(configureMedia)>(dlsym(library,"necmobile_configure_media"));
     completeMedia = reinterpret_cast<decltype(completeMedia)>(dlsym(library,"necmobile_complete_media"));
     floppyPath = reinterpret_cast<decltype(floppyPath)>(dlsym(library,"necmobile_floppy_path"));
-    if (!saveMachine || !checkMachine || !loadMachine || !configureMidi || !configureSoundBios || !soundRomName || !fontResource || !completeMedia || !floppyPath || !readMouseCounter || !configureMedia) {
+    hardDiskMounted = reinterpret_cast<decltype(hardDiskMounted)>(dlsym(library,"necmobile_hard_disk_mounted"));
+    if (!saveMachine || !checkMachine || !loadMachine || !configureMidi || !configureSoundBios || !soundRomName || !fontResource || !completeMedia || !floppyPath || !hardDiskMounted || !readMouseCounter || !configureMedia) {
         host.message("PC-98 core bridge missing"); closeCore(); return false;
     }
     configureMidi(midiEnabled);
@@ -293,10 +296,13 @@ static bool openCore(const char* directory, const char* disk, const char* second
     retro_game_info game{bootPath.c_str(), nullptr, 0, nullptr};
     loaded = p_retro_load_game(!bootPath.empty() ? &game : nullptr);
     if (!loaded) { closeCore(); return false; }
-    for (const std::string& path : startupPaths) media.insert(path);
     // NP2kai creates its machine on the first run call, before AV geometry is valid.
     p_retro_run();
     completeMedia();
+    if (!hardDisk.empty() && !hardDiskMounted(hardDisk.c_str())) {
+        host.message("PC-98 hard disk could not be mounted"); closeCore(); return false;
+    }
+    mountedHardDisk = hardDisk;
     host.message((std::string("PC-98 font loaded: ") + fontResource()).c_str());
     const char* rom = soundRomName();
     host.message((std::string("PC-98 sound BIOS loaded: ") + (rom && *rom ? rom : soundBiosEnabled ? "none" : "disabled")).c_str());
@@ -336,7 +342,6 @@ static bool mount(int drive, const char* path, int index, bool duringPlay) {
         completeMedia();
         return false;
     }
-    if (*path) media.insert(path);
     return true;
 }
 static void reset() { keys.fill(false); p_retro_reset(); }

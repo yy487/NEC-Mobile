@@ -8,7 +8,9 @@ The bundled-BIOS APK prepares PC-98 BIOS, N88-BASIC, the standard font, and soun
 
 Select PC-98 or PC-88 at the top, then tap **添加游戏**.
 
-- **Disk images:** select a game's disk set together, enter a name, and import.
+The first-launch guide covers importing, changing disks, controls, and saving. Reopen it under **设置 → 新手引导**.
+
+- **Disk images.** Select the disks together, then accept the suggested name or enter your own. Folder and ZIP imports use the source name by default.
 - **Folder or ZIP:** import a complete game package, including companion fonts.
 - **PC-98 DOS folder:** import the complete BAT / EXE / COM game directory, confirm its entry, and create a private writable HDI using FreeDOS(98). Advanced settings contain the working directory, drive letter, and initialization commands.
 
@@ -28,6 +30,8 @@ Choose controls through **菜单 → 操作方式 / 鼠标**.
 
 The screen keyboard has a full layout and physical keyboards are supported. Automatic mode uses an applied preset, then the previous mode, with swipe keys as the initial default. App menu names are currently displayed in Chinese.
 
+A short PC-98 direction press lasts one emulated frame by default. Games that miss short presses can use the eight-frame setting under **完整机器设置 → 手机输出与速度 → 方向键轻点**.
+
 ## Changing disks during play
 
 Open **菜单 → 更换 / 取出磁盘**, choose floppy A or B as requested, and mount the required disk. Empty drives offer mount; occupied drives also offer eject. Select PC-88 D88 embedded disks by title or index.
@@ -41,6 +45,8 @@ Each game has **6 manual slots, 1 quick slot, and 1 automatic session slot**. **
 Backgrounding and normal exit save an automatic session. Choose resume or fresh restart on the next launch. States restore the machine and media selection while disks keep their current in-game saves. Restart after replacing BIOS or startup resources.
 
 States use streaming compression and older formats remain readable. To back up in-game saves, export the relevant disk through **游戏管理 → 管理磁盘文件 → 导出磁盘副本**.
+
+Select a saved slot to edit its note. Overwriting the slot starts a new snapshot with an empty note.
 
 ## Fonts and Japanese disk names
 
@@ -64,6 +70,10 @@ Integers and BCD support writes, locks, undo, and named tables. Save a state bef
 
 ## Storage and cleanup
 
-**设置 → 数据占用与清理** breaks down disks, states, fonts, audio resources, and temporary files. It can compress older states and clean historical leftovers. Successful DOS-to-HDI creation removes the app's staged source folder.
+Open **存储清理** in the bottom bar and select a category and game to see file sizes and disk references. After exiting a game, use **即时存档** to recompress snapshots. The app keeps the smaller result. Preview leftovers under **可清理残留** before removing them. Original downloads use space separately.
 
 Export important disks before removing games or uninstalling. Android's Clear storage action removes the entire app library and its states.
+
+## Checking for updates
+
+Open **最近更新** to check for stable releases or enable automatic checks. Allow notifications to receive update alerts. The app checks GitHub Releases and falls back to the official website. If the publisher provides an HTTPS mirror feed, enter its URL under **更新源与通知**. Android asks for confirmation before installing an update.

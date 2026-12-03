@@ -500,6 +500,28 @@ extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_prepareFloppy(JNIEnv
         throwJava(env, error);
     }
 }
+extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_updateInstalledStartup(JNIEnv* env, jclass, jstring image, jbyteArray previous, jbyteArray replacement) {
+    std::lock_guard<std::mutex> lock(fatMutex);
+    const std::string path = jtext(env, image);
+    // The private copy contains the player's DOS saves. Publish the updated copy only after sync.
+    const std::string temporary = path + ".startup.pending";
+    const char* script = "0:/NECMOB/START.BAT";
+    try {
+        {
+            Volume original(path, false);
+            if (readFile(script) != jbytes(env, previous)) return;
+        }
+        unlink(temporary.c_str());
+        bool created = false;
+        copyDisk(path, temporary, created);
+        {
+            Volume copy(temporary, true);
+            writeFile(script, jbytes(env, replacement), true);
+            require(fflush(copy.disk.file) == 0 && fsync(fileno(copy.disk.file)) == 0, "Cannot commit updated startup script");
+        }
+        require(rename(temporary.c_str(), path.c_str()) == 0, "Cannot replace game disk");
+    } catch (const std::exception& error) { unlink(temporary.c_str()); throwJava(env, error); }
+}
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_buildDosDisk(JNIEnv* env, jclass, jstring input, jstring destination, jobjectArray hosts, jobjectArray names, jbyteArray startup, jbyteArray autoexec) {
     std::lock_guard<std::mutex> lock(fatMutex);
     std::string target = jtext(env, destination);

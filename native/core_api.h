@@ -9,6 +9,7 @@ struct NecHost {
     void (*message)(const char* text);
     void (*midi)(uint8_t byte);
     void (*warning)(const char* text);
+    bool (*wantVideo)(unsigned width, unsigned height);
 };
 
 // Calls belong to one emulation thread. Keys use libretro/SDL 1 key numbers.

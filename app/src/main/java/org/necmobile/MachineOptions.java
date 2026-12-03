@@ -51,6 +51,8 @@ final class MachineOptions {
     static List<Option> all(int platform) {
         List<Option> items = new ArrayList<>();
         if (platform==98) {
+            items.add(choice(HOST, "startup_direction_frames", "方向键轻点", "1", new String[]{"1", "8"},
+                    "单步 · 1 帧", "慢轮询兼容 · 8 帧"));
             items.add(new Option(MACHINE,"np2kai_model","机型","PC-9801VX","PC-9801VX","PC-9801VM","PC-286"));
             items.add(new Option(MACHINE,"np2kai_clk_base","CPU 基础频率","2.4576 MHz","2.4576 MHz","1.9968 MHz"));
             items.add(new Option(MACHINE,"np2kai_clk_mult","CPU 倍率","4","2","4","5","6","8","10","12","16","20","24","30","40","64","100"));

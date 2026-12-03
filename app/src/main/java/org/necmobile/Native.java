@@ -36,6 +36,7 @@ final class Native {
     static native void prepareFloppy(String template, String output, byte[] autoexec, byte[] config,
                                      String[] driverFiles, byte[][] driverNames, byte[] label) throws java.io.IOException;
     static native byte[] dosAutoexec(String path) throws java.io.IOException;
+    static native void updateInstalledStartup(String disk, byte[] previous, byte[] replacement) throws java.io.IOException;
     static native void buildDosDisk(String template, String output, String[] hostFiles, byte[][] dosNames, byte[] startup, byte[] autoexec) throws java.io.IOException;
     static native void stop();
 }

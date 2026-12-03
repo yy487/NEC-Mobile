@@ -22,6 +22,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  mirror:
+    if: vars.NEC_MIRROR_ENABLED == 'true' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node site/scripts/sync-releases.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: node site/scripts/publish-mirror.mjs
+        env:
+          NEC_MIRROR_ENDPOINT: ${{ vars.NEC_MIRROR_ENDPOINT }}
+          NEC_MIRROR_BUCKET: ${{ vars.NEC_MIRROR_BUCKET }}
+          NEC_MIRROR_PUBLIC_URL: ${{ vars.NEC_MIRROR_PUBLIC_URL }}
+          AWS_DEFAULT_REGION: ${{ vars.NEC_MIRROR_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NEC_MIRROR_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NEC_MIRROR_SECRET_KEY }}
   build:
     runs-on: ubuntu-latest
     defaults:

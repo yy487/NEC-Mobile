@@ -120,17 +120,17 @@ final class DosLibrary {
                 !new String(name.getBytes(OEM), OEM).equals(name) || stem.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])"))
             throw new IOException("需使用代码页 932 的 DOS 8.3 文件名：" + name);
     }
-    private File destination(Draft draft, String path) throws IOException {
+    private File destination(Draft draft, String path, boolean directory) throws IOException {
         String normalized = path.replace('\\', '/');
         for (String part : normalized.split("/", -1)) component(part);
         if (normalized.getBytes(OEM).length > 220) throw new IOException("DOS 目录层级过长：" + path);
         File file = new File(draft.source, normalized);
         if (!file.getCanonicalPath().startsWith(draft.source.getCanonicalPath() + File.separator)) throw new IOException("游戏目录路径无效");
-        if (file.exists()) throw new IOException("DOS 文件重名：" + path);
+        if (file.exists() && !(directory && file.isDirectory())) throw new IOException("DOS 文件重名：" + path);
         return file;
     }
     private void addFile(Draft draft, String path, InputStream input) throws IOException {
-        File file = destination(draft, path); file.getParentFile().mkdirs();
+        File file = destination(draft, path, false); file.getParentFile().mkdirs();
         try (FileOutputStream output = new FileOutputStream(file)) {
             draft.bytes += Library.copy(input, output, 4L * 1024 * 1024 * 1024);
             if (draft.bytes > 8L * 1024 * 1024 * 1024) throw new IOException("游戏目录超过导入上限");
@@ -153,15 +153,20 @@ final class DosLibrary {
                 try (ZipFile zip = new ZipFile(archive, OEM)) {
                     if (zip.size() > 2048) throw new IOException("ZIP 文件项目过多");
                     List<? extends ZipEntry> entries = Collections.list(zip.entries());
-                    List<String> files = new ArrayList<>();
-                    for (ZipEntry entry : entries) if (!entry.isDirectory()) files.add(entry.getName().replace('\\', '/'));
-                    String wrapper = files.isEmpty() ? "" : files.get(0).split("/")[0] + "/";
-                    for (String path : files) if (!path.startsWith(wrapper)) { wrapper = ""; break; }
+                    String first = entries.isEmpty() ? "" : entries.get(0).getName().replace('\\', '/');
+                    String wrapper = first.substring(0, first.indexOf('/') + 1);
+                    for (ZipEntry entry : entries)
+                        if (!entry.getName().replace('\\', '/').startsWith(wrapper)) { wrapper = ""; break; }
                     for (ZipEntry entry : entries) {
-                        if (entry.isDirectory()) continue;
                         String path = entry.getName().replace('\\', '/');
                         if (path.startsWith("/") || path.contains("../") || path.contains(":")) throw new IOException("ZIP 路径无效：" + path);
                         if (!wrapper.isEmpty()) path = path.substring(wrapper.length());
+                        if (path.isEmpty()) continue;
+                        if (path.endsWith("/")) {
+                            File directory = destination(draft, path.substring(0, path.length() - 1), true);
+                            if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法建立 DOS 目录：" + path);
+                            continue;
+                        }
                         try (InputStream input = zip.getInputStream(entry)) { addFile(draft, path, input); }
                     }
                 }
@@ -195,7 +200,8 @@ final class DosLibrary {
                 String id = cursor.getString(0), name = cursor.getString(1), path = parent + name;
                 component(name);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
-                    File directory = destination(draft, path); directory.mkdirs();
+                    File directory = destination(draft, path, true);
+                    if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法建立 DOS 目录：" + path);
                     walk(draft, tree, id, path + "/", depth + 1, count);
                 } else try (InputStream input = context.getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
                     if (input == null) throw new IOException("无法读取：" + path);

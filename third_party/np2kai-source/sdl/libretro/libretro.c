@@ -1959,6 +1959,16 @@ RETRO_API bool necmobile_set_floppy(unsigned drive, const char* path)
 /* NEC Mobile state and MIDI bridge. */
 #include <sound/soundrom.h>
 #include <diskimage/fddfile.h>
+#include <fdd/sxsi.h>
+RETRO_API bool necmobile_hard_disk_mounted(const char* path)
+{
+   unsigned i;
+   for (i = 0; i < NELEMENTS(sxsi_dev); ++i) {
+      SXSIDEV disk = &sxsi_dev[i];
+      if (disk->devtype == SXSIDEV_HDD && sxsi_isconnect(disk) && !strcmp(path, disk->fname)) return true;
+   }
+   return false;
+}
 RETRO_API void necmobile_complete_media(void)
 {
    unsigned tick;

@@ -322,9 +322,10 @@ final class GameLibrary {
         }
         save(game); return game;
     }
-    Game importZip(Uri uri) throws Exception {
+    Game importZip(Uri uri) throws Exception { return importZip(uri,null); }
+    Game importZip(Uri uri, String title) throws Exception {
         Game existing = source(uri.toString()); if (existing != null) return existing;
-        Game game = new Game(); game.source = uri.toString(); game.name = stem(legacy.name(uri));
+        Game game = new Game(); game.source = uri.toString(); game.name = title == null ? stem(legacy.name(uri)) : title;
         Set<String> seen = new HashSet<>(); int files = 0; long bytes = 0;
         try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("无法打开游戏包");
@@ -368,12 +369,13 @@ final class GameLibrary {
             return finish(game);
         } catch (Exception error) { deleteTree(directory(game)); throw error; }
     }
-    Game importFolder(Uri uri) throws Exception {
+    Game importFolder(Uri uri) throws Exception { return importFolder(uri,null); }
+    Game importFolder(Uri uri, String title) throws Exception {
         Game existing = source(uri.toString()); if (existing != null) return existing;
         Game game = new Game(); game.source = uri.toString();
         String document = DocumentsContract.getTreeDocumentId(uri);
         Uri root = DocumentsContract.buildDocumentUriUsingTree(uri, document);
-        game.name = legacy.name(root);
+        game.name = title == null ? legacy.name(root) : title;
         try {
             walk(game, uri, document, new HashSet<>(), new long[2], 0);
             return finish(game);
@@ -450,6 +452,7 @@ final class GameLibrary {
     }
     PreparedLaunch prepare(Game game, LaunchMedia launchMedia, boolean resume) throws Exception {
         launchMedia.validate(game, platform, resume);
+        if (platform == 98 && !resume) new BootEnvironment(context, this).upgradeInstalled(game, launchMedia.hardDisk);
         if (platform == 88) {
             for (LaunchMedia.Ref ref : new LaunchMedia.Ref[]{launchMedia.floppyA, launchMedia.floppyB})
                 if (ref != null && ref.index >= D88.titles(game.disk(ref.file).file).size())
@@ -587,20 +590,23 @@ final class GameLibrary {
         if (!resource(name)) throw new IOException("请选择以标准文件名保存的 ROM、FNT 或字库文件");
         if (platform == 98 && FontResources.name(name)) throw new IOException("PC-98 字库请使用“导入并手选字库”");
         File target = new File(resources(game), name); target.getParentFile().mkdirs();
-        if (platform == 98 && Library.soundBiosName(name)) {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+        File staged = File.createTempFile("firmware-", ".pending", target.getParentFile());
+        try {
+            try (InputStream input = context.getContentResolver().openInputStream(uri);
+                 FileOutputStream output = new FileOutputStream(staged)) {
                 if (input == null) throw new IOException("无法读取固件");
-                Library.copy(input, bytes, Library.SOUND_BIOS_BYTES);
+                boolean soundBios = platform == 98 && Library.soundBiosName(name);
+                long size = Library.copy(input, output, soundBios ? Library.SOUND_BIOS_BYTES : 16 * 1024 * 1024);
+                if (size == 0) throw new IOException("固件文件为空：" + name);
+                if (soundBios && size != Library.SOUND_BIOS_BYTES) throw new IOException("声卡 BIOS 必须为 16 KB");
+                output.getFD().sync();
             }
-            if (bytes.size() != Library.SOUND_BIOS_BYTES) throw new IOException("声卡 BIOS 必须为 16 KB");
-            copyFirmware(new ByteArrayInputStream(bytes.toByteArray()), target);
-        } else try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("无法读取固件");
-            copyFirmware(input, target);
-        }
-        new File(resources(game), ".bundled-firmware/" + name).delete();
-        if (name.endsWith(".rom") && !name.startsWith("kanji") && !name.equals("font.rom")) game.firmwareRevision = UUID.randomUUID().toString();
+            // Invalidate old states before publishing each ROM, even if a later import fails.
+            if (name.endsWith(".rom") && !name.startsWith("kanji") && !name.equals("font.rom"))
+                updateGame(game.id, current -> current.firmwareRevision = UUID.randomUUID().toString());
+            android.system.Os.rename(staged.getAbsolutePath(), target.getAbsolutePath());
+            new File(resources(game), ".bundled-firmware/" + name).delete();
+        } finally { staged.delete(); }
     }
     boolean remove(Game game) throws Exception {
         return stored(() -> {
@@ -619,17 +625,26 @@ final class GameLibrary {
     boolean removeDisk(Game game, Library.Disk disk) throws Exception {
         return stored(() -> {
         List<Game> games = readGames();
+        Game owner = null;
+        int position = -1;
+        GeneratedMedia generated = null;
         for (Game current : games) if (current.id.equals(game.id)) {
             String file = disk.file.getName();
             if (file.equals(current.first) || file.equals(current.second) || file.equals(current.hardDisk)) throw new IOException("这张盘正在用于启动，请先更换默认盘位，再移除文件。");
             if (new StateSlots(directory(current)).references(current, platform, disk.file)) throw new IOException("即时档仍在使用这张盘，请先删除引用它的存档槽。");
-            current.media.removeIf(item -> item.file.equals(disk.file));
-            current.generatedMedia.remove(file);
+            for (int i=0;i<current.media.size();i++) if (current.media.get(i).file.equals(disk.file)) {
+                owner=current; position=i; current.media.remove(i); generated=current.generatedMedia.remove(file); break;
+            }
         }
+        if (owner == null) throw new IOException("这张盘已从游戏库移除，请刷新后再操作");
         write(games);
         for (Game other : games) for (Library.Disk kept : other.media)
             if (kept.file.getCanonicalFile().equals(disk.file.getCanonicalFile())) return true;
-        return !disk.file.exists() || disk.file.delete();
+        if (!disk.file.exists() || disk.file.delete()) return true;
+        owner.media.add(position,disk);
+        if (generated!=null) owner.generatedMedia.put(disk.file.getName(),generated);
+        write(games);
+        return false;
         });
     }
     private boolean deleteTree(File file) throws IOException {

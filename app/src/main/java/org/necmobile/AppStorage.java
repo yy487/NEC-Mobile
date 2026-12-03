@@ -8,7 +8,12 @@ import java.util.*;
 
 final class AppStorage {
     static final class Usage {
-        long disks, states, resources, temporary, other, cache, uncompressedStates;
+        final Map<String,Map<String,List<Entry>>> details = new LinkedHashMap<>();
+        void add(String category,String owner,String name,long bytes) {
+            if (bytes == 0) return;
+            details.computeIfAbsent(category, k -> new TreeMap<>()).computeIfAbsent(owner,k -> new ArrayList<>()).add(new Entry(name,bytes));
+        }
+        long disks, states, resources, temporary, other, cache, available;
         String describe(Context context) {
             return "游戏磁盘  " + size(context, disks) + "\n即时存档  " + size(context, states)
                     + "\n字库、音源与系统模板  " + size(context, resources)
@@ -17,6 +22,10 @@ final class AppStorage {
                     + "\n缓存  " + size(context, cache)
                     + "\n\n合计  " + size(context, disks + states + resources + temporary + other + cache);
         }
+    }
+    static final class Entry {
+        final String name; final long bytes;
+        Entry(String name,long bytes) { this.name = name; this.bytes = bytes; }
     }
     private static String size(Context context, long bytes) { return Formatter.formatFileSize(context, bytes); }
     private static List<File> temporary(Context context) throws Exception {
@@ -29,7 +38,7 @@ final class AppStorage {
                 File directory = library.directory(game);
                 File[] installs = directory.listFiles(file -> file.isDirectory() && file.getName().matches("dos-install-[0-9a-f-]{36}"));
                 if (installs != null) result.addAll(Arrays.asList(installs));
-                File[] pending = new File(directory, "media").listFiles(file -> file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.pending\\.hdi"));
+                File[] pending = new File(directory, "media").listFiles(file -> file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.pending\\.(hdi|fdi)|[0-9a-f-]{36}\\.hdi\\.startup\\.pending"));
                 if (pending != null) result.addAll(Arrays.asList(pending));
                 StateSlots slots = new StateSlots(directory);
                 result.addAll(slots.unused());
@@ -49,30 +58,65 @@ final class AppStorage {
     }
     static Usage inspect(Context context) throws Exception {
         Usage result = new Usage();
-        List<File> temporary = temporary(context);
-        scan(context.getFilesDir(), temporary, result);
+        result.available = new android.os.StatFs(context.getFilesDir().getPath()).getAvailableBytes();
+        Map<File,String> owners = new HashMap<>(), labels = new HashMap<>();
+        for (int platform : new int[]{88,98}) {
+            GameLibrary library = new GameLibrary(context,platform);
+            owners.put(library.legacy.root.getCanonicalFile(),"PC-" + platform + " · 公共资源");
+            for (GameLibrary.Game game : library.list()) {
+                File directory = library.directory(game);
+                owners.put(directory.getCanonicalFile(), "PC-" + platform + " · " + game.name);
+                for (Library.Disk disk : game.media) {
+                    String file = disk.file.getName();
+                    String use = (file.equals(game.first) ? " · 默认 A" : "") + (file.equals(game.second) ? " · 默认 B" : "") + (file.equals(game.hardDisk) ? " · 默认硬盘" : "");
+                    labels.put(disk.file.getCanonicalFile(), disk.name + use);
+                    if (!disk.file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())) owners.putIfAbsent(disk.file.getCanonicalFile(), "历史磁盘目录");
+                }
+                StateSlots slots = new StateSlots(directory);
+                for (int slot=0; slot<=StateSlots.BEFORE_RESTART; slot++) {
+                    try {
+                        File saved = slots.folder(slot);
+                        if (saved != null) labels.put(saved.getCanonicalFile(),slots.label(slot));
+                    } catch (IOException damaged) { /* Keep its files visible by path. */ }
+                }
+                slots.describeMedia(game,platform,labels);
+            }
+        }
+        scan(context.getFilesDir(), new HashSet<>(temporary(context)), result, owners, labels, "应用共用", context);
         result.other += bytes(new File(context.getApplicationInfo().dataDir, "shared_prefs"));
         result.other += bytes(new File(context.getApplicationInfo().dataDir, "databases"));
         result.cache = bytes(context.getCacheDir()) + bytes(context.getCodeCacheDir());
-        for (int platform : new int[]{88, 98}) {
-            GameLibrary library = new GameLibrary(context, platform);
-            for (GameLibrary.Game game : library.list()) result.uncompressedStates += new StateSlots(library.directory(game)).uncompressedBytes();
-        }
+        result.add("其他数据","应用共用","偏好与数据库",bytes(new File(context.getApplicationInfo().dataDir,"shared_prefs"))+bytes(new File(context.getApplicationInfo().dataDir,"databases")));
+        result.add("缓存","应用共用","应用与代码缓存",result.cache);
         return result;
     }
-    private static void scan(File file, List<File> temporary, Usage usage) throws IOException {
-        if (temporary.contains(file)) { usage.temporary += bytes(file); return; }
+    private static void scan(File file, Set<File> temporary, Usage usage, Map<File,String> owners,
+                             Map<File,String> labels, String owner, Context context) throws IOException {
+        File key = file.getCanonicalFile();
+        owner = owners.getOrDefault(key,owner);
+        String name = labels.getOrDefault(key,file.getName());
+        if (temporary.contains(file)) { long count=bytes(file); usage.temporary += count; usage.add("可清理残留",owner,name,count); return; }
+        if (file.isDirectory() && labels.containsKey(key)) {
+            long count = bytes(file); usage.states += count; usage.add("即时存档",owner,name,count); return;
+        }
         if (file.isDirectory()) {
             File[] children = file.listFiles();
-            if (children != null) for (File child : children) scan(child, temporary, usage);
+            if (children != null) for (File child : children) scan(child, temporary, usage, owners, labels, owner, context);
             return;
         }
         String path = file.getPath().replace(File.separatorChar, '/');
-        if (path.contains("/states/")) usage.states += file.length();
-        else if (path.contains("/media/") || path.contains("/disks/")) usage.disks += file.length();
-        else if (path.contains("/dos-templates/") || path.contains("/boot-resources/") || path.contains("/firmware-sources/")
-                || path.matches("(?i).*\\.(rom|fnt|bmp|wav|sf2|fdi|hdi)$")) usage.resources += file.length();
-        else usage.other += file.length();
+        long count = file.length();
+        String category;
+        if (path.contains("/states/")) { usage.states += count; category = "即时存档"; }
+        else if (path.contains("/media/") || path.contains("/disks/")) {
+            usage.disks += count; category = "游戏磁盘";
+            if (!labels.containsKey(key)) name += " · 未在游戏索引登记";
+        } else if (path.contains("/dos-templates/") || path.contains("/dos-resources/") || path.contains("/firmware-sources/") || path.contains("/np2kai/") || path.contains("/midi/") || path.matches("(?i).*\\.(rom|fnt|bmp|wav|sf2|fdi|hdi)$")) {
+            usage.resources += count; category = "字库、音源与系统模板";
+            if (path.endsWith(".sf2")) name = new SoundFonts(context).name(file);
+            else name = file.getParentFile().getName() + "/" + name;
+        } else { usage.other += count; category = "其他数据"; }
+        usage.add(category,owner,name,count);
     }
     static long bytes(File file) {
         if (!file.isDirectory()) return file.length();

@@ -2,6 +2,7 @@ package org.necmobile;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -52,6 +53,30 @@ public final class MainActivity extends ComponentActivity {
         ui = new LibraryUi(this);
         setContentView(ui.createView());
         selectPlatform(getSharedPreferences("library-ui", MODE_PRIVATE).getInt("platform", 98));
+        if (getIntent().getBooleanExtra("updates",false)) ui.openUpdates();
+        ReleaseUpdates.schedule(this);
+        if (ReleaseUpdates.prefs(this).getBoolean("enabled",true)) checkUpdates(false);
+    }
+    void checkUpdates(boolean manual) {
+        if (ui.getCheckingUpdates()) return;
+        ui.setCheckingUpdates(true);
+        new Thread(()->{
+            String message=ReleaseUpdates.check(this,manual);
+            postUi(()->{ui.setCheckingUpdates(false); ui.setUpdateStatus(message);});
+        },"release-check").start();
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent); setIntent(intent);
+        if (intent.getBooleanExtra("updates",false)) ui.openUpdates();
+    }
+    void enableUpdates(boolean enabled) {
+        ReleaseUpdates.prefs(this).edit().putBoolean("enabled",enabled).apply(); ReleaseUpdates.schedule(this);
+        if (enabled && android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},91);
+        if (enabled) checkUpdates(true);
+    }
+    void openDownload(String url) {
+        if (ReleaseUpdates.https(url)) try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
+        catch (ActivityNotFoundException e) { error(new IOException("找不到浏览器")); }
     }
     int currentPlatform() { ui.observe(); return platform; }
     boolean isWorking() { ui.observe(); return busy; }
@@ -370,13 +395,18 @@ public final class MainActivity extends ComponentActivity {
         ui.showChoices(disk.name, new String[]{"导出磁盘副本", "移除这个文件"}, -1, choice -> {
             if (choice == 0) export(disk);
             else new AlertDialog.Builder(this).setTitle("移除磁盘副本？").setMessage("此副本中的游戏存档也会删除。")
-                    .setPositiveButton("移除", (confirm, which) -> perform("正在移除文件…", () -> games.removeDisk(game, disk), cleaned -> {}))
+                    .setPositiveButton("移除", (confirm, which) -> perform("正在移除文件…", () -> {
+                        long before = disk.file.length();
+                        boolean removed = games.removeDisk(game,disk);
+                        return !removed ? "文件删除失败，已保留磁盘记录，释放 0 B" :
+                                disk.file.exists() ? "其他游戏仍使用此盘，释放 0 B" : "已移除磁盘副本 " + android.text.format.Formatter.formatFileSize(this,before);
+                    }, this::setProgress))
                     .setNegativeButton("取消", null).show();
         });
     }
     private void remove(GameLibrary.Game game) {
         new AlertDialog.Builder(this).setTitle("移除“" + game.name + "”？").setMessage("将删除这款游戏的应用内磁盘和即时档，需要的游戏内存档可先导出磁盘。")
-                .setPositiveButton("移除游戏", (dialog, which) -> perform("正在移除…", () -> games.remove(game), cleaned -> {}))
+                .setPositiveButton("移除游戏", (dialog, which) -> perform("正在移除…", () -> games.remove(game), cleaned -> setProgress(cleaned ? "已移除游戏及其专用文件" : "游戏已移除，仍有文件待清理")))
                 .setNeutralButton("先导出磁盘", (dialog, which) -> files(game)).setNegativeButton("取消", null).show();
     }
     private void export(Library.Disk disk) {
@@ -393,14 +423,14 @@ public final class MainActivity extends ComponentActivity {
         switch (key) {
             case "rom": chooseFile(10, true); break;
             case "midi": soundFonts(); break;
-            case "guide": help(); break;
+            case "guide": ui.openGuide(); break;
             case "license": licenses(); break;
             case "audio": HostAudio.settings(this); break;
             case "storage": storage(); break;
             case "dos": chooseDosTemplate(); break;
         }
     }
-    private void storage() {
+    void storage() {
         storage("");
     }
     private void storage(String message) {
@@ -455,7 +485,7 @@ public final class MainActivity extends ComponentActivity {
             ui.playerReturned(); refresh();
             if (data != null && data.hasExtra("restoreSlot")) {
                 String id = data.getStringExtra("gameId"); int slot = data.getIntExtra("restoreSlot", -1);
-                if (slot >= 0 && slot <= StateSlots.QUICK) {
+                if (slot >= 0 && slot <= StateSlots.BEFORE_RESTART) {
                     Handler handler = new Handler(Looper.getMainLooper());
                     long deadline = android.os.SystemClock.uptimeMillis() + 5000;
                     handler.post(new Runnable() {
@@ -488,15 +518,24 @@ public final class MainActivity extends ComponentActivity {
                 List<String> names = new ArrayList<>();
                 for (Uri uri : locations) names.add(selected.legacy.name(uri));
                 return names;
-            }, names -> { pendingImages = locations; ui.imagesSelected(names); });
+            }, names -> { pendingImages = locations; ui.imagesSelected(names, imageTitle(locations,names)); });
         } else if (request == 20 || request == 21) {
             List<Uri> locations = uris(data);
             if (locations.isEmpty()) return;
-            perform("正在添加游戏…", () -> {
-                GameLibrary.Game last = null;
-                for (Uri uri : locations) last = request == 20 ? selected.importZip(uri) : selected.importFolder(uri);
-                return last;
-            }, game -> { ui.importFinished(); setProgress("已添加到游戏库"); });
+            perform("正在读取来源名称…", () -> {
+                List<String> names = new ArrayList<>();
+                for (Uri uri : locations) {
+                    String name = request == 21 ? selected.legacy.name(android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,android.provider.DocumentsContract.getTreeDocumentId(uri))) : selected.legacy.name(uri).replaceFirst("(?i)\\.zip$","");
+                    names.add(name.substring(0,Math.min(80,name.length())));
+                }
+                return names;
+            }, names -> confirmImportNames(names, titles -> perform("正在添加游戏…", () -> {
+                for (int index=0; index<locations.size(); index++) {
+                    if (request == 20) selected.importZip(locations.get(index),titles.get(index));
+                    else selected.importFolder(locations.get(index),titles.get(index));
+                }
+                return true;
+            }, done -> { ui.importFinished(); setProgress("已添加到游戏库"); })));
         } else if (request == 10) {
             List<Uri> locations = uris(data);
             perform("正在导入系统资源…", () -> { int count = 0; for (Uri uri : locations) count += selected.legacy.importRoms(uri); return count; },
@@ -537,7 +576,7 @@ public final class MainActivity extends ComponentActivity {
                 GameLibrary.Game game = selected.find(id);
                 if (game == null) throw new IOException("找不到本游戏记录");
                 for (Uri uri : files) selected.importGameResource(game, uri);
-                selected.updateGame(id, current -> current.firmwareRevision = game.firmwareRevision); return true;
+                return true;
             }, ignored -> setProgress("游戏固件已保存，下次启动生效"));
         } else if (request == 40 && data.getData() != null && exporting != null) {
             Uri uri = data.getData(); Library.Disk disk = exporting;
@@ -549,6 +588,39 @@ public final class MainActivity extends ComponentActivity {
         if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) values.add(data.getClipData().getItemAt(i).getUri());
         else if (data.getData() != null) values.add(data.getData());
         return values;
+    }
+    private String imageTitle(List<Uri> locations, List<String> names) {
+        String parent = null;
+        for (Uri uri : locations) {
+            if (!"com.android.externalstorage.documents".equals(uri.getAuthority())) { parent=null; break; }
+            String path = android.provider.DocumentsContract.getDocumentId(uri);
+            int slash = path.lastIndexOf('/');
+            if (slash < 0 || (parent != null && !parent.equals(path.substring(0,slash)))) { parent=null; break; }
+            parent=path.substring(0,slash);
+        }
+        String value = parent == null ? (names.isEmpty() ? "游戏" : names.get(0).replaceFirst("\\.[^.]+$","")) :
+                parent.substring(Math.max(parent.lastIndexOf('/'),parent.lastIndexOf(':'))+1);
+        return value.isEmpty() ? "游戏" : value.substring(0,Math.min(80,value.length()));
+    }
+    private void confirmImportNames(List<String> defaults, Consumer<List<String>> submit) {
+        LinearLayout form=Ui.column(this); CheckBox manual=new CheckBox(this); manual.setText("手动填写游戏名"); form.addView(manual);
+        List<EditText> fields = new ArrayList<>();
+        for (String name : defaults) {
+            EditText field=new EditText(this); field.setSingleLine(true); field.setText(name); field.setEnabled(false);
+            field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+            fields.add(field); form.addView(field);
+        }
+        manual.setOnCheckedChangeListener((button, checked)->{ for (EditText field:fields) field.setEnabled(checked); });
+        ScrollView scroll=new ScrollView(this); scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("添加到游戏库").setView(scroll).setPositiveButton("添加",null).setNegativeButton("取消",null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            List<String> names=new ArrayList<>();
+            for (int i=0;i<fields.size();i++) {
+                String name=manual.isChecked()?fields.get(i).getText().toString().trim():defaults.get(i);
+                if (name.isEmpty()) { fields.get(i).setError("请输入游戏名"); return; } names.add(name);
+            }
+            dialog.dismiss(); submit.accept(names);
+        });
     }
     private void error(Exception exception) {
         if (!isFinishing()) ui.showError(exception.getMessage());

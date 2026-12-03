@@ -25,7 +25,7 @@ export function published(releases) {
     url: item.html_url,
     body: item.body || '',
     assets: (item.assets || []).filter(asset => asset.state === 'uploaded').map(asset => ({
-      name: asset.name, size: asset.size, downloads: asset.download_count, url: asset.browser_download_url
+      id: asset.id, name: asset.name, size: asset.size, downloads: asset.download_count, url: asset.browser_download_url
     }))
   })).sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }

@@ -449,11 +449,23 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 Native.key(code, selected);
             });
         } else {
+            boolean shortDirection = getIntent().getBooleanExtra("shortDirections", false) && code >= 273 && code <= 276;
+            Runnable holdDirection = () -> {
+                if (touchedKeys.contains(button) && !appliedPause && !closing) Native.key(code, true);
+            };
             button.setOnTouchListener((view, event) -> {
                 if (closing) return true;
                 int action = event.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) { touchedKeys.add(view); Native.key(code, true); view.setPressed(true); }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    touchedKeys.add(view); Native.key(code, true); view.setPressed(true);
+                    if (shortDirection) {
+                        Native.key(code, false);
+                        handler.removeCallbacks(holdDirection);
+                        handler.postDelayed(holdDirection, SwipeKeys.HOLD_DELAY_MS);
+                    }
+                }
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (shortDirection) handler.removeCallbacks(holdDirection);
                     touchedKeys.remove(view);
                     Native.key(code, false); view.setPressed(false);
                     if (action == MotionEvent.ACTION_UP) view.performClick();
@@ -573,7 +585,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (stateBusy || autoSaving) return;
         StateSlots slots=stateSlots();
         java.util.function.IntConsumer choose=slot -> {
-            dialog().setTitle(slots.label(slot)).setItems(new String[]{"保存当前进度","读取此槽","删除此槽"},(actions,choice)-> {
+            dialog().setTitle(slots.label(slot)).setItems(new String[]{"保存当前进度","读取此槽","删除此槽","编辑存档备注"},(actions,choice)-> {
                 if (choice==0) {
                     boolean occupied=true;
                     try { occupied=slots.folder(slot)!=null; } catch (Exception ignored) { }
@@ -585,6 +597,18 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     catch (Exception error) { dialog().setTitle("无法读档").setMessage(error.getMessage()).setPositiveButton("知道了",null).show(); return; }
                     dialog().setTitle("读取"+StateSlots.title(slot)+"？").setMessage("将恢复机器状态及当时的装盘组合，当前未保存的进度会被替换。磁盘里的游戏内存档不会回退。")
                             .setPositiveButton("读取",(a,b)->stateTask(slot,true)).setNegativeButton("取消",null).show();
+                } else if (choice == 3) {
+                    try {
+                        java.io.File saved = slots.folder(slot);
+                        if (saved == null) throw new java.io.IOException("请先保存进度，再添加备注");
+                        EditText field = new EditText(this); field.setSingleLine(true);
+                        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});
+                        field.setText(slots.note(slot)); field.setHint("例如：第二章选项前");
+                        dialog().setTitle("存档备注").setView(field).setPositiveButton("保存",(d,w)-> {
+                            try { slots.note(slot, saved, field.getText().toString()); states(); }
+                            catch (Exception e) { Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show(); }
+                        }).setNegativeButton("取消",null).show();
+                    } catch (Exception e) { Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show(); }
                 } else dialog().setTitle("删除"+StateSlots.title(slot)+"？").setMessage("将删除所选即时档。")
                         .setPositiveButton("删除",(a,b)-> {
                             try { slots.remove(slot); } catch (Exception error) { Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show(); }
@@ -605,6 +629,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             grid.addView(line);
         }
         ScrollView scroll = new ScrollView(this); scroll.addView(grid);
+        try {
+            if (slots.folder(StateSlots.BEFORE_RESTART) != null)
+                grid.addView(Ui.button(this, slots.label(StateSlots.BEFORE_RESTART), () -> {
+                    choose.accept(StateSlots.BEFORE_RESTART); picker[0].dismiss();
+                }));
+        } catch (java.io.IOException damaged) {
+            grid.addView(Ui.button(this, "切换前进度 · 无法读取", () -> { choose.accept(StateSlots.BEFORE_RESTART); picker[0].dismiss(); }));
+        }
         picker[0]=dialog().setTitle("即时存档 / 读档").setView(scroll).setNeutralButton("说明",(a,b)->dialog().setTitle("即时存档").setMessage("每款游戏有 6 个手动槽、1 个独立快速槽和 1 个自动会话槽。工具球中的快存、快读按键直接操作快速槽。退出和切到后台时自动保存会话，下次启动可选择继续。\n\n即时档恢复机器状态及装盘组合，磁盘里的写入不会回退。覆盖时旧槽保留到保存成功，读档失败时尝试恢复读档前的进度。\n\n机器或硬盘环境不同时，会按存档配置重新启动游玩进程。卸载或移除游戏会删除这些槽。")
                 .setPositiveButton("知道了",null).show()).setNegativeButton("返回游戏",null).show();
     }
@@ -638,14 +670,37 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
     }
     private void restartForState(int slot) {
-        playTime.running(false, SystemClock.elapsedRealtime()); checkpointPlayTime();
-        cancelMouse(); closing = true; handler.removeCallbacks(statusUpdate); Native.pause(true);
+        stateBusy = true; applyPause(); checkpointPlayTime();
+        AlertDialog progress = dialog().setTitle("正在保护切换前进度…").setCancelable(false).show();
         stateIo.execute(() -> {
-            Native.stop();
+            try {
+                GameLibrary.Game game = new GameLibrary(this, platform).find(getIntent().getStringExtra("gameId"));
+                if (game == null) throw new java.io.IOException("找不到本游戏记录");
+                StateSlots slots = stateSlots();
+                slots.restore(game, platform, slot);
+                if ("ON".equals(game.machineOptions.get("midi_enabled")) && new SoundFonts(this).selected() == null)
+                    throw new java.io.IOException("此档启用了 MIDI，请先选择 SF2 音色库。");
+                slots.save(slot == StateSlots.AUTO ? StateSlots.BEFORE_RESTART : StateSlots.AUTO);
+            } catch (Exception failure) {
+                postUi(() -> {
+                    stateBusy = false;
+                    dialog().setTitle("未能切换存档，当前进度已保留").setMessage(failure.getMessage()).setPositiveButton("返回游戏", null).show();
+                    progress.dismiss();
+                    if (autoPending) { autoPending = false; saveAutomatic(); }
+                    applyPause();
+                });
+                return;
+            }
             postUi(() -> {
-                Intent result = new Intent(); result.putExtra("restoreSlot", slot);
-                result.putExtra("gameId", getIntent().getStringExtra("gameId"));
-                setResult(RESULT_OK, result); finish();
+                closing = true; handler.removeCallbacks(statusUpdate); progress.dismiss();
+                stateIo.execute(() -> {
+                    Native.stop();
+                    postUi(() -> {
+                        Intent result = new Intent(); result.putExtra("restoreSlot", slot);
+                        result.putExtra("gameId", getIntent().getStringExtra("gameId"));
+                        setResult(RESULT_OK, result); finish();
+                    });
+                });
             });
         });
     }

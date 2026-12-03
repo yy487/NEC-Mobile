@@ -13,12 +13,13 @@ final class StateSlots {
     static final int COUNT=6;
     static final int AUTO=0;
     static final int QUICK=COUNT+1;
+    static final int BEFORE_RESTART=QUICK+1;
     // Current machines expose at most 120 MB RAM plus device state.
     private static final long MACHINE_LIMIT = 512L * 1024 * 1024;
     private final File root;
     StateSlots(File gameDirectory) { root=new File(gameDirectory,"states"); }
     private AtomicFile pointer(int slot) {
-        if (slot<0 || slot>QUICK) throw new IllegalArgumentException("无效存档槽");
+        if (slot<0 || slot>BEFORE_RESTART) throw new IllegalArgumentException("无效存档槽");
         return new AtomicFile(new File(root,slot == AUTO ? "auto.txt" : slot == QUICK ? "quick.txt" : "slot-"+slot+".txt"));
     }
     boolean hasAuto() { return new File(root,"auto.txt").isFile() || new File(root,"auto.txt.bak").isFile(); }
@@ -75,6 +76,8 @@ final class StateSlots {
             int equals = line.indexOf('=');
             if (equals >= 0) settings.put(line.substring(0, equals), line.substring(equals + 1));
         }
+        if (!game.firmwareRevision.equals(settings.getOrDefault("firmware_revision", "")))
+            throw new IOException("此档使用的固件版本与当前游戏不同，无法恢复。");
         game.mode = saved.mode;
         for (MachineOptions.Option option : MachineOptions.all(platform)) {
             if (hostSetting(option.key)) continue;
@@ -82,7 +85,6 @@ final class StateSlots {
             if (option.accepts(value)) game.machineOptions.put(option.key, value);
             else game.machineOptions.remove(option.key);
         }
-        game.firmwareRevision = settings.getOrDefault("firmware_revision", "");
         return saved.media;
     }
     private static boolean hostSetting(String key) {
@@ -94,13 +96,24 @@ final class StateSlots {
     }
     boolean references(GameLibrary.Game game, int platform, File file) throws Exception {
         String name = file.getCanonicalPath();
-        for (int slot = 0; slot <= QUICK; ++slot) {
+        for (int slot = 0; slot <= BEFORE_RESTART; ++slot) {
             if (folder(slot) == null) continue;
             LaunchMedia saved = snapshot(game, platform, slot).media;
             for (LaunchMedia.Ref ref : new LaunchMedia.Ref[]{saved.floppyA, saved.floppyB, saved.hardDisk})
                 if (ref != null && game.disk(ref.file).file.getCanonicalPath().equals(name)) return true;
         }
         return false;
+    }
+    void describeMedia(GameLibrary.Game game,int platform,Map<File,String> labels) {
+        for (int slot=AUTO;slot<=BEFORE_RESTART;slot++) try {
+            if (folder(slot)==null) continue;
+            LaunchMedia media=snapshot(game,platform,slot).media;
+            Set<File> files=new HashSet<>();
+            for (LaunchMedia.Ref ref:new LaunchMedia.Ref[]{media.floppyA, media.floppyB, media.hardDisk})
+                if (ref!=null) files.add(game.disk(ref.file).file.getCanonicalFile());
+            String label=title(slot);
+            for (File file:files) labels.computeIfPresent(file,(k,v)->v+" · "+label);
+        } catch (Exception unreadable) { /* Removal still checks every slot and reports unreadable metadata. */ }
     }
     File folder(int slot) throws IOException {
         String value;
@@ -117,10 +130,26 @@ final class StateSlots {
         try {
             if (folder(slot)==null) return title+" · 空";
             String[] fields=new String(pointer(slot).readFully(),StandardCharsets.UTF_8).split("\n");
-            return title+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(Long.parseLong(fields[1])));
+            String note = note(slot);
+            return title+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(Long.parseLong(fields[1]))) + (note.isEmpty() ? "" : "\n" + note);
         } catch (Exception error) { return title+" · 无法读取"; }
     }
-    static String title(int slot) { return slot == AUTO ? "上次会话" : slot == QUICK ? "快速存档" : "槽 " + slot; }
+    String note(int slot) throws IOException {
+        File saved = folder(slot);
+        if (saved == null) return "";
+        try { return new String(new AtomicFile(new File(saved,"note.txt")).readFully(),StandardCharsets.UTF_8); }
+        catch (FileNotFoundException absent) { return ""; }
+    }
+    void note(int slot, File expected, String text) throws IOException {
+        File saved = folder(slot);
+        if (saved == null || !saved.equals(expected)) throw new IOException("存档已改变，请重新打开此槽");
+        if (text.length() > 120) throw new IOException("备注最多 120 个字符");
+        AtomicFile file = new AtomicFile(new File(saved,"note.txt"));
+        FileOutputStream out = file.startWrite();
+        try { out.write(text.trim().getBytes(StandardCharsets.UTF_8)); file.finishWrite(out); }
+        catch (IOException failure) { file.failWrite(out); throw failure; }
+    }
+    static String title(int slot) { return slot == AUTO ? "上次会话" : slot == QUICK ? "快速存档" : slot == BEFORE_RESTART ? "切换前进度" : "槽 " + slot; }
     void save(int slot) throws Exception {
         pointer(slot);
         if (!root.isDirectory() && !root.mkdirs()) throw new IOException("无法创建存档目录");
@@ -171,40 +200,45 @@ final class StateSlots {
         try { compressMachine(selected); }
         catch (IOException error) { android.util.Log.w("NECMobile", "Loaded state could not be compressed", error); }
     }
-    private long compressMachine(File folder) throws IOException {
+    private long compressMachine(File folder) throws IOException { return compressMachine(folder, false); }
+    private long compressMachine(File folder, boolean compact) throws IOException {
         File raw = new File(folder, "machine.bin");
-        if (!raw.isFile()) return 0;
+        File gz = new File(folder, "machine.bin.gz");
+        boolean repack = gz.isFile() && compact;
+        if (!repack && !raw.isFile()) return 0;
         long before = AppStorage.bytes(folder);
         File temporary = File.createTempFile("pack-", ".pending", root);
         try {
-            try (InputStream input = new FileInputStream(raw);
+            try (InputStream source = new FileInputStream(repack ? gz : raw);
+                 InputStream input = repack ? new GZIPInputStream(source, 65536) : source;
                  FileOutputStream output = new FileOutputStream(temporary);
                  GZIPOutputStream packed = new GZIPOutputStream(output, 65536) {
-                     { def.setLevel(Deflater.BEST_SPEED); }
+                     { def.setLevel(compact ? Deflater.BEST_COMPRESSION : Deflater.BEST_SPEED); }
                  }) {
                 Library.copy(input, packed, MACHINE_LIMIT);
                 packed.finish(); output.getFD().sync();
             }
-            android.system.Os.rename(temporary.getAbsolutePath(), new File(folder, "machine.bin.gz").getAbsolutePath());
-            if (!raw.delete()) throw new IOException("存档已压缩，原始临时副本暂时无法回收");
+            if (!repack || temporary.length() < gz.length())
+                android.system.Os.rename(temporary.getAbsolutePath(), gz.getAbsolutePath());
+            if (raw.exists() && !raw.delete()) throw new IOException("存档已压缩，原始临时副本暂时无法回收");
             return Math.max(0, before - AppStorage.bytes(folder));
         } catch (android.system.ErrnoException error) { throw new IOException("无法保存压缩存档", error); }
         finally { temporary.delete(); }
     }
     long compressExisting() throws IOException {
         Set<File> folders = new LinkedHashSet<>();
-        for (int slot = AUTO; slot <= QUICK; slot++) {
+        for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
             File saved = folder(slot);
             if (saved != null) folders.add(saved);
         }
         long removed = 0;
-        for (File folder : folders) removed += compressMachine(folder);
+        for (File folder : folders) removed += compressMachine(folder, true);
         return removed;
     }
     long uncompressedBytes() {
         Set<File> folders = new HashSet<>();
         try {
-            for (int slot = AUTO; slot <= QUICK; slot++) {
+            for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
                 File saved = folder(slot);
                 if (saved != null) folders.add(saved);
             }
@@ -227,7 +261,7 @@ final class StateSlots {
     List<File> unused() {
         Set<String> retained = new HashSet<>();
         try {
-            for (int slot = AUTO; slot <= QUICK; slot++) {
+            for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
                 File saved = folder(slot);
                 if (saved != null) retained.add(saved.getName());
             }
@@ -242,6 +276,7 @@ final class StateSlots {
     }
     private void clean(File folder) throws IOException {
         if (!folder.getCanonicalFile().getParentFile().equals(root.getCanonicalFile()) || !folder.getName().matches("(?:load-)?[0-9a-f-]{36}")) throw new IOException("存档清理范围无效");
+        new AtomicFile(new File(folder,"note.txt")).delete();
         for (String name:new String[]{"machine.bin","machine.bin.gz","host.bin","midi.bin"}) new File(folder,name).delete();
         folder.delete();
     }
