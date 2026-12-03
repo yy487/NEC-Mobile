@@ -127,7 +127,7 @@ struct PlayerView: View {
                     position.x = origin.x + value.translation.width < width / 2 ? 0 : 1; position.y = max(0, min(1, (origin.y + value.translation.height - geometry.safeAreaInsets.top - 32) / max(1, height - 64 - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom))); drag = .zero; dragOrigin = nil
                     let key = landscape ? "wheel.landscape" : "wheel.portrait"; UserDefaults.standard.set(Double(position.x), forKey: key + ".x"); UserDefaults.standard.set(Double(position.y), forKey: key + ".y")
                 })
-        }.frame(width: diameter, height: diameter).position(x: centerX, y: centerY).foregroundColor(.white).disabled(session.busy || session.closing || library.busy)
+        }.frame(width: diameter, height: diameter).position(x: centerX, y: centerY).foregroundColor(.white).disabled(!session.ready || session.busy || session.closing || library.busy)
     }
     @ViewBuilder private func wheelAction(_ index: Int) -> some View {
         switch index {

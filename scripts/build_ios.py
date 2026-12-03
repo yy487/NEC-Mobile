@@ -19,7 +19,8 @@ build = ROOT / 'work' / ('ios-simulator' if args.simulator else 'ios-device')
 subprocess.run(['python3', str(ROOT / 'scripts/prepare_m88.py')], check=True)
 subprocess.run(['python3', str(ROOT / 'scripts/prepare_np2kai.py')], check=True)
 subprocess.run(['cmake', '-S', str(ROOT / 'ios'), '-B', str(build), '-G', 'Xcode', '-DCMAKE_SYSTEM_NAME=iOS',
-                '-DCMAKE_OSX_SYSROOT=' + sdk, '-DCMAKE_OSX_ARCHITECTURES=' + arch, '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0'], check=True)
+                '-DCMAKE_OSX_SYSROOT=' + sdk, '-DCMAKE_OSX_ARCHITECTURES=' + arch, '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0',
+                '-DNEC_FLOW_CHECK=' + ('ON' if args.flow else 'OFF')], check=True)
 if args.flow:
     if not args.simulator: raise SystemExit('--flow requires --simulator')
     subprocess.run(['xcodebuild','build-for-testing','-project',str(build/'NECMobileApple.xcodeproj'),

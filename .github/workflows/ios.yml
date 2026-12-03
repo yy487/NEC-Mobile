@@ -24,8 +24,6 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -45,11 +43,6 @@ jobs:
           name: NEC-Mobile-iOS-device
           path: release/NEC-Mobile-iOS-unsigned.ipa
           retention-days: 14
-      - name: Prepare existing simulator fixtures and driver
-        if: matrix.target == 'simulator'
-        run: |
-          mkdir -p work/ios-qa
-          git show 189584daea34fa9b22670a1aa3649cdfc2df6516:ios/Sources/Smoke.swift > work/ios-qa/Smoke.swift
       - name: Build simulator app
         if: matrix.target == 'simulator'
         run: python3 scripts/build_ios.py --simulator --flow
@@ -82,6 +75,10 @@ jobs:
     needs: build
     if: success() && !inputs.device_only
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [imports, nfd, player]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -90,6 +87,8 @@ jobs:
           name: iOS-flow-products
           path: work/transfer
       - name: Run the Files picker and emulator playthrough
+        env:
+          NEC_FLOW_GROUP: ${{ matrix.group }}
         shell: bash
         run: |
           mkdir -p work/ios-simulator
@@ -98,11 +97,13 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: iOS-playthrough
+          name: iOS-playthrough-${{ matrix.group }}
           path: |
             work/ios-flow.log
             work/ios-smoke.log
             work/ios-runtime.log
+            work/ios-core-runtime.log
+            work/ios-startup-error.txt
             work/ios-import-ui.log
             work/ios-import-ui/
             work/ios-smoke/

@@ -9,11 +9,12 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--app', type=Path, required=True)
+parser.add_argument('--fixtures',action='store_true')
 args = parser.parse_args()
 app = args.app.resolve()
 resources = app / 'AppResources'
 shutil.copytree(ROOT / 'app/src/main/assets', resources, dirs_exist_ok=True)
-if app.parent.name.endswith('-iphonesimulator') and (ROOT/'work/ios-qa/Smoke.swift').is_file():
+if args.fixtures:
     subprocess.run(['python3',str(ROOT/'scripts/smoke_ios.py'),'--fixtures',str(resources/'ImportUI')],check=True)
 (resources / 'updates').mkdir(exist_ok=True)
 shutil.copy2(ROOT / 'CHANGELOG.md', resources / 'updates/changelog.md')

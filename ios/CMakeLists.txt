@@ -42,10 +42,13 @@ set_target_properties(NECMobile PROPERTIES
     XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks"
     XCODE_EMBED_FRAMEWORKS "pc88;pc98;${NP2_FRAMEWORK}"
     XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY FALSE)
+if(NEC_SDK STREQUAL "iphonesimulator" AND NEC_FLOW_CHECK)
+    set(NEC_TEST_ASSETS --fixtures)
+endif()
 add_custom_command(TARGET NECMobile POST_BUILD
-    COMMAND ${Python3_EXECUTABLE} ${REPO}/scripts/prepare_ios_assets.py --app "$<TARGET_BUNDLE_DIR:NECMobile>")
-if(NEC_SDK STREQUAL "iphonesimulator" AND EXISTS "${REPO}/work/ios-qa/Smoke.swift")
-    target_sources(NECMobile PRIVATE "${REPO}/work/ios-qa/Smoke.swift")
+    COMMAND ${Python3_EXECUTABLE} ${REPO}/scripts/prepare_ios_assets.py --app "$<TARGET_BUNDLE_DIR:NECMobile>" ${NEC_TEST_ASSETS})
+if(NEC_SDK STREQUAL "iphonesimulator" AND NEC_FLOW_CHECK)
+    target_sources(NECMobile PRIVATE Tests/CoreFlow.swift)
     target_compile_options(NECMobile PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-DNEC_FLOW_CHECK>")
     find_package(XCTest REQUIRED)
     xctest_add_bundle(NECMobileImportUITests NECMobile Tests/ImportUITests.swift)

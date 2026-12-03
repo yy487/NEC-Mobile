@@ -98,6 +98,11 @@ final class PlayerSession: ObservableObject, Identifiable {
                 try self.store.files.update(original.id, platform: original.platform) { $0.played = Date(); $0.lastMachineInfo = NECBridge.machineInfo() }
                 DispatchQueue.main.async { self.game = configured; self.machineInfo = NECBridge.machineInfo(); self.busy = false; self.ready = true; self.message = ""; self.applyPause() }
             } catch {
+                NSLog("NEC startup error: %@",error.localizedDescription)
+#if NEC_FLOW_CHECK
+                let diagnostic=self.store.files.root.deletingLastPathComponent().appendingPathComponent("ios-startup-error.txt")
+                try? Data((original.name+"\n"+error.localizedDescription+"\n"+NECBridge.startupError()).utf8).write(to:diagnostic,options:.atomic)
+#endif
                 NECBridge.stop(); DispatchQueue.main.async { self.busy = false; self.error = error.localizedDescription; self.message = "启动未完成" }
             }
         }

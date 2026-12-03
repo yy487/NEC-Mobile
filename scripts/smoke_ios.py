@@ -61,12 +61,17 @@ try:
     result_bundle = ROOT / 'work/ios-import-ui.xcresult'
     plans = list((ROOT / 'work/ios-simulator').rglob('*.xctestrun'))
     if len(plans) != 1: raise SystemExit(f'Expected one simulator XCTest plan, found {plans}')
+    group=os.environ.get('NEC_FLOW_GROUP','all')
+    cases={'imports':['testFolderZIPAndDOSImport','testMultiDiskAndInvalidInput'],
+           'nfd':['testSingleNFDAndStorage'],'player':['testManualNameAndSession']}
+    methods=cases[group] if group in cases else sum(cases.values(),[])
+    tests=['-only-testing:NECMobileImportUITests/ImportUITests/'+method for method in methods]
     ui_passed = False
     with (ROOT / 'work/ios-import-ui.log').open('w', encoding='utf-8') as log:
         try:
             check = subprocess.Popen(['xcodebuild', 'test-without-building','-xctestrun',str(plans[0]), '-destination', 'id=' + device,
             '-resultBundlePath', str(result_bundle), '-parallel-testing-enabled', 'NO',
-            '-only-testing:NECMobileImportUITests', 'CODE_SIGNING_ALLOWED=NO'],
+            *tests,'CODE_SIGNING_ALLOWED=NO'],
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
             def report():
                 for line in check.stdout:
@@ -83,8 +88,10 @@ try:
             print((ROOT / 'work/ios-import-ui.log').read_text(encoding='utf-8')[-14000:], flush=True)
             print('UI flow timed out; screenshot and partial log retained.',flush=True)
     if result_bundle.exists():
-        subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(result_bundle),
-                        '--output-path', str(ROOT / 'work/ios-import-ui')], check=False, timeout=45)
+        try:
+            subprocess.run(['xcrun','xcresulttool','export','attachments','--path',str(result_bundle),
+                            '--output-path',str(ROOT/'work/ios-import-ui')],check=False,timeout=120)
+        except subprocess.TimeoutExpired: print('Attachment export timed out; application and runner logs retained.')
     if not ui_passed:
         with (ROOT/'work/ios-runtime.log').open('w',encoding='utf-8') as runtime_log:
             try: subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m','--style','compact','--predicate','process == "NECMobile"'],stdout=runtime_log,timeout=45,check=False)
@@ -92,6 +99,12 @@ try:
         print((ROOT / 'work/ios-import-ui.log').read_text(encoding='utf-8')[-14000:])
     print('Files and library UI: ' + ('passed' if ui_passed else 'failed; continuing independent core checks'),flush=True)
     data = Path(run('xcrun', 'simctl', 'get_app_container', device, 'org.necmobile.ios', 'data'))
+    startup=data/'Documents/ios-startup-error.txt'
+    if startup.is_file():
+        details=startup.read_text(encoding='utf8')
+        (ROOT/'work/ios-startup-error.txt').write_text(details,encoding='utf8')
+        print(details,flush=True)
+    if group in ['imports','nfd']: raise SystemExit(0 if ui_passed else 1)
     (data / 'Documents').mkdir(exist_ok=True)
     fixture = data / 'Documents/ios-import.zip'
     header = bytearray(0x2b0)
@@ -103,18 +116,9 @@ try:
     output = data / 'Documents/ios-smoke.json'
     captures = ROOT / 'work/ios-smoke'
     captures.mkdir(exist_ok=True)
-    stage = data / 'Documents/ios-smoke-stage.txt'
-    previous = ''
     deadline = time.monotonic() + 240
     while not output.is_file() and time.monotonic() < deadline:
-        current = stage.read_text(encoding='utf-8') if stage.is_file() else ''
-        if current and current != previous:
-            if not current.replace('-', '').isalnum(): raise SystemExit('Invalid screenshot name')
-            time.sleep(0.8)
-            run('xcrun', 'simctl', 'io', device, 'screenshot', str(captures / (current + '.png')))
-            (data / 'Documents/ios-smoke-ack.txt').write_text(current, encoding='utf-8')
-            previous = current
-        time.sleep(0.2)
+        time.sleep(1)
     if not output.is_file():
         log = run('xcrun', 'simctl', 'spawn', device, 'log', 'show', '--last', '3m', '--style', 'compact', '--predicate', 'process == "NECMobile"')
         (ROOT / 'work/ios-smoke.log').write_text(log, encoding='utf-8')
@@ -124,10 +128,12 @@ try:
     print(json.dumps(result, ensure_ascii=False, indent=2))
     for frame in (data / 'Documents').glob('pc*-frame.png'):
         (captures / frame.name).write_bytes(frame.read_bytes())
+    for frame in (data/'Documents').glob('flow-*.png'):
+        (captures/frame.name).write_bytes(frame.read_bytes())
     if result['status'] != 'passed':
         run('xcrun', 'simctl', 'io', device, 'screenshot', str(captures / 'failure.png'))
         log = run('xcrun', 'simctl', 'spawn', device, 'log', 'show', '--last', '2m', '--style', 'compact', '--predicate', 'process == "NECMobile"')
-        (ROOT / 'work/ios-runtime.log').write_text(log, encoding='utf-8')
+        (ROOT / 'work/ios-core-runtime.log').write_text(log, encoding='utf-8')
         raise SystemExit(1)
     if not ui_passed: raise SystemExit('UI checks failed; see ios-import-ui.log and screenshots. Core checks passed.')
 finally:

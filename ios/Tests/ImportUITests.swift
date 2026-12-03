@@ -74,7 +74,10 @@ final class ImportUITests: XCTestCase {
     private func ready(_ app: XCUIApplication) {
         let wheel = app.buttons["展开工具栏"]
         XCTAssertTrue(wheel.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: wheel)], timeout: 30), .completed)
+        let error=app.alerts["操作未完成"]
+        let finished=XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in error.exists || (wheel.exists && wheel.isEnabled)},object:nil)
+        XCTAssertEqual(XCTWaiter.wait(for:[finished],timeout:30),.completed)
+        if error.exists { record(app,"startup-error");XCTFail(error.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator:" / ")) }
     }
     private func states(_ app: XCUIApplication) {
         ready(app); app.buttons["展开工具栏"].tap(); app.buttons["菜单"].tap()
