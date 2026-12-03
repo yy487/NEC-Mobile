@@ -150,16 +150,26 @@ struct EmulatedKey: View {
     @ObservedObject var session: PlayerSession
     let name: String; let code: Int; var sticky = false
     @State private var down = false
+    @State private var holdDirection: DispatchWorkItem?
+    private var shortDirection: Bool { session.game.platform==98 && (273...276).contains(code) && session.game.options["startup_direction_frames"] != "8" }
     var body: some View {
         Text(name).font(.system(size: 12)).foregroundColor(session.modifiers.contains(code) || down ? necAccent : .white).frame(maxWidth: .infinity, minHeight: 38)
             .background(down ? necAccent.opacity(0.2) : Color.clear).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
                 guard session.interactive, !down else { return }; down = true
-                if !sticky { NECBridge.key(code, down: true) }
+                if !sticky {
+                    NECBridge.key(code, down: true)
+                    if shortDirection {
+                        NECBridge.key(code,down:false)
+                        let hold=DispatchWorkItem{if down && session.interactive{NECBridge.key(code,down:true)}}
+                        holdDirection=hold; DispatchQueue.main.asyncAfter(deadline:.now()+0.42,execute:hold)
+                    }
+                }
             }.onEnded { _ in
+                holdDirection?.cancel(); holdDirection=nil
                 if sticky && down { if session.modifiers.contains(code) { session.modifiers.remove(code); NECBridge.key(code, down: false) } else { session.modifiers.insert(code); NECBridge.key(code, down: true) } }
                 else { NECBridge.key(code, down: false) }; down = false
-            }).onDisappear { if down || (sticky && session.modifiers.contains(code)) { NECBridge.key(code, down: false); session.modifiers.remove(code); down = false } }
+            }).onDisappear { holdDirection?.cancel(); if down || (sticky && session.modifiers.contains(code)) { NECBridge.key(code, down: false); session.modifiers.remove(code); down = false } }
     }
 }
 struct KeyboardOverlay: View {

@@ -16,5 +16,6 @@ NEC Mobile adaptations include the following changes.
 - N80SR reset-time ROM selection, missing-bank guards, initialized ROM storage, and fallback for combined ROM images that omit N-BASIC data.
 - Per-game selection of six BASIC modes, CPU ratios, sub CPU scheduling, CPU/floppy waits, DIP switches, PCG, and display timing through the Android adapter.
 - Shared bounded mono PCM WAV loading for OPNA rhythm, RYM/RIM alias handling, and array replacement after the complete sample bank is read.
+- Idempotent sound-device cleanup in destruction, including machines whose initialization did not finish.
 
 The native adapter adds D88 internal-disk selection, machine configuration, save-state file handling, and shutdown ordering for the Android lifecycle. The preparation script records the changes applied to the vendor source. [Adapter](../../native/pc88/adapter.cpp) · [Preparation script](../../scripts/prepare_m88.py)

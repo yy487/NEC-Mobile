@@ -106,7 +106,7 @@ final class StateStore {
         return StateInfo(mode: mode, configuration: settings, first: first, firstIndex: firstIndex, second: second, secondIndex: secondIndex)
     }
     func references(_ file: String) throws -> Bool {
-        for slot in Self.slots where (try? record(slot)) != nil {
+        for slot in Self.slots where try record(slot) != nil {
             let saved = try info(slot)
             if [saved.first, saved.second, saved.configuration["host_hard_disk"] ?? ""].contains(where: { ($0 as NSString).lastPathComponent == file }) { return true }
         }

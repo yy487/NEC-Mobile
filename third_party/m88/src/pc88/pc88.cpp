@@ -54,6 +54,7 @@ PC88::PC88()
 
 PC88::~PC88()
 {
+	DeInit();
 //	devlist.Cleanup();
 
 	delete base;
@@ -117,9 +118,9 @@ bool PC88::Init(Draw* _draw, DiskManager* disk, TapeManager* tape)
 
 void PC88::DeInit()
 {
-	delete beep;
-	delete opn1;
-	delete opn2;
+	delete beep; beep = 0;
+	delete opn1; opn1 = 0;
+	delete opn2; opn2 = 0;
 }
 
 // ---------------------------------------------------------------------------

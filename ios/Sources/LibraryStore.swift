@@ -106,14 +106,14 @@ final class LibraryFiles {
         for ref in [game.floppyA, game.floppyB] { if let disk = game.disk(ref), disk.hard { throw NECError(message: "软驱需要软盘镜像") } }
         if let disk = game.disk(game.hardDisk), !disk.hard { throw NECError(message: "硬盘槽需要硬盘镜像") }
     }
-    func files(_ source: URL, depth: Int = 0) throws -> [URL] {
+    func files(_ source: URL, depth: Int = 0, includeDirectories:Bool=false) throws -> [URL] {
         guard depth <= 12 else { throw NECError(message: "目录层级过深") }
         let values = try source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isSymbolicLink != true else { throw NECError(message: "导入目录包含符号链接") }
         if values.isDirectory != true { return [source] }
-        var result: [URL] = []
+        var result: [URL] = includeDirectories && depth>0 ? [source] : []
         for child in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
-            result += try files(child, depth: depth + 1); guard result.count <= 4096 else { throw NECError(message: "请选择单款游戏目录") }
+            result += try files(child, depth: depth + 1,includeDirectories:includeDirectories); guard result.count <= 4096 else { throw NECError(message: "请选择单款游戏目录") }
         }
         return result
     }
@@ -130,6 +130,11 @@ final class LibraryFiles {
                 let size = byteSize(source); total += size
                 guard size > 0, size <= 4 * 1024 * 1024 * 1024, total <= 8 * 1024 * 1024 * 1024 else { throw NECError(message: "游戏文件为空或超过导入上限") }
                 if allowed.contains(ext) {
+                    if ext=="nfd" {
+                        let input=try FileHandle(forReadingFrom:source);defer{try? input.close()}
+                        let magic=try input.read(upToCount:15)
+                        guard magic==Data("T98FDDIMAGE.R0\0".utf8) || magic==Data("T98FDDIMAGE.R1\0".utf8) else {throw NECError(message:"不支持的 NFD 版本或文件头")}
+                    }
                     let name = UUID().uuidString.lowercased() + "." + ext, target = destination.appendingPathComponent("media/\(name)")
                     try fileManager.copyItem(at: source, to: target); try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
                     let titles: [String]

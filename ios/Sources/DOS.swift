@@ -87,11 +87,15 @@ extension LibraryFiles {
                 if children.count == 1, (try children[0].resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true { input = children[0] }
             }
             let sourceRoot = root.appendingPathComponent("source"); try fileManager.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
-            let originals = try files(input); var names = Set<String>(), programs: [String] = [], total: Int64 = 0
+            let originals = try files(input,includeDirectories:true); var names = Set<String>(), programs: [String] = [], total: Int64 = 0
             for original in originals {
                 guard original.path.hasPrefix(input.path + "/") else { throw NECError(message: "请选择 DOS 游戏文件夹或 ZIP") }
                 let relative = String(original.path.dropFirst(input.path.count + 1)); for part in relative.split(separator: "/") { try dosComponent(String(part)) }
                 guard names.insert(relative.uppercased()).inserted else { throw NECError(message: "DOS 目录有大小写重名文件") }
+                if try original.resourceValues(forKeys:[.isDirectoryKey]).isDirectory == true {
+                    try fileManager.createDirectory(at:sourceRoot.appendingPathComponent(relative),withIntermediateDirectories:true)
+                    continue
+                }
                 total += byteSize(original); guard total <= 8 * 1024 * 1024 * 1024 else { throw NECError(message: "DOS 游戏目录过大") }
                 let destination = sourceRoot.appendingPathComponent(relative); try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true); try fileManager.copyItem(at: original, to: destination)
                 if ["bat", "exe", "com"].contains(original.pathExtension.lowercased()) { programs.append(relative) }
