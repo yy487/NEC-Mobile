@@ -14,7 +14,7 @@ Open the printed local URL with `/NEC-Mobile/`. `npm run build` writes `dist/`; 
 
 `scripts/sync-releases.mjs` fetches GitHub's latest stable release and all published releases, including prereleases. It follows pagination, filters drafts and unfinished assets, and stores only public display fields in `src/data/releases.json`. APK and source download counts stay separate. Markdown notes render with raw HTML disabled.
 
-The committed snapshot supports local builds without a network request. The Pages workflow refreshes it on release events and once per hour, builds the static pages, and deploys the resulting artifact without creating hourly data commits. A failed synchronization stops that deployment and leaves the previous site available. `GITHUB_TOKEN` or `GH_TOKEN` is optional for local synchronization; tokens never enter site output.
+The committed snapshot supports offline builds. Release events request a refresh on `main`, the branch permitted to deploy to the `github-pages` environment. An hourly run also refreshes download counts. A failed synchronization leaves the previous site available. An optional `GITHUB_TOKEN` or `GH_TOKEN` authenticates local synchronization.
 
 ## Deployment
 

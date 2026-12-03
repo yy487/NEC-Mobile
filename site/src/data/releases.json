@@ -1,7 +1,32 @@
 {
-  "fetchedAt": "2026-12-01T06:46:32.538Z",
-  "latestId": 464333313,
+  "fetchedAt": "2026-12-03T07:30:55.734Z",
+  "latestId": 467388128,
   "releases": [
+    {
+      "id": 467388128,
+      "tag": "v1.1.0",
+      "name": "NEC Mobile v1.1.0 · Android",
+      "publishedAt": "2026-12-03T07:30:29Z",
+      "prerelease": false,
+      "url": "https://github.com/yy487/NEC-Mobile/releases/tag/v1.1.0",
+      "body": "Android 8.0 及以上，ARM64，版本号 25。使用上一正式版的签名，可以覆盖安装。\r\n\r\n1. 存储清理可按游戏查看磁盘、存档、字库、音源、模板及残留，清理后显示释放量。已有即时档可在游玩之外深度压缩。\r\n2. 已保存的快照可以添加或清空文字备注。覆盖存档时，备注随旧快照一同替换。\r\n3. 添加游戏支持默认来源名与手动命名。新手引导放在设置中，首次启动时可选择查看。\r\n4. 最近更新支持检查 GitHub 稳定版及发行方的 HTTPS 镜像清单，提供系统允许的后台更新提醒。\r\n5. PC-98 方向轻点默认保持一个模拟帧，慢轮询游戏可选八帧。跨机器配置读档前会保护当前进度。\r\n\r\n下载内置 BIOS 的 APK 即可安装。开发者可下载配套源码包。\r\n",
+      "assets": [
+        {
+          "id": 826071708,
+          "name": "NEC-Mobile-1.1.0-builtin-bios-arm64.apk",
+          "size": 10238403,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-builtin-bios-arm64.apk"
+        },
+        {
+          "id": 826071713,
+          "name": "NEC-Mobile-1.1.0-sources.zip",
+          "size": 8536972,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-sources.zip"
+        }
+      ]
+    },
     {
       "id": 464333313,
       "tag": "v1.0",
@@ -9,18 +34,20 @@
       "publishedAt": "2026-12-01T05:44:32Z",
       "prerelease": false,
       "url": "https://github.com/yy487/NEC-Mobile/releases/tag/v1.0",
-      "body": "本次由 v0.26.12-alpha 更新至 v1.0 正式版。支持 Android 8.0 及以上的 ARM64 设备，沿用原包名和签名，可覆盖安装。\r\n\r\n1. **支持 NFD 软盘镜像。** 接入 NFD R0／R1 读取能力，按文件签名识别版本，支持导入、启动、换盘和即时档装盘恢复，并补充镜像读取边界处理。\r\n2. **支持 ANEX86 BMP 字库。** 按文件内容识别字库，文件夹与 ZIP 导入不再要求固定名称；手动和全局导入同步支持，保留原文件。\r\n3. **内置 PC-98 原版 BIOS 与 N88-BASIC。** 自动准备运行环境，使用 ROM BASIC 启动的游戏无需再手动导入 BIOS。旧会话需选择“重新启动”使用新 ROM。\r\n4. **修复界面与游玩进程生命周期。** 启动等待上一实例完成保存与停止，系统重建后恢复会话，避免失效回调、重复启动和退出竞争。\r\n5. **修复快速输入积压。** 限制待处理的按键和鼠标短按，保留最终释放状态，避免停止触摸后继续执行旧操作。\r\n6. **降低内存峰值。** 封面采用按需加载与 8 MB 缓存；修改器减少 RAM 副本，加入搜索内存预算和取消操作。\r\n7. **完善自动保存与异常收尾。** 避免修改数值后立即切后台时遗漏保存，完成停止时的待处理请求，回收初始化失败后的音源对象。\r\n8. **继续会话时保留新设置。** 恢复硬件与盘位时，沿用当前字库、音量、画面和运行速度。\r\n9. **完善 ZIP 导入与存档处理。** 补齐展开量和条目数量限制，更新压缩存档相关处理。\r\n10. **更新中文、英文与日语文档。** 同步正式版说明，并补充与常见 PC-98 模拟方案的对比。\r\n",
+      "body": "## v1.0 修订 · 2026-12-01 · 构建 24\r\n\r\n公开版本号仍为 **1.0**，可覆盖安装。原来已经导入的游戏，请选择一次 **重新启动**，重新识别启动环境。\r\n\r\n1. **修复自动系统盘识别。** 兼容只在引导区引用 IO.SYS 的 NEC DOS 引导。\r\n2. **补齐 DOS 多盘硬盘准备。** 启动脚本明确依赖其他数据盘中的程序，且完整盘组可安全合并时，自动创建独立游戏硬盘；保留原盘，重复准备沿用已有硬盘。\r\n3. **直接显示系统盘入口。** “启动环境与盘位”常驻显示系统盘选择和准备操作，数据盘、启动文件等选项位于高级设置。\r\n\r\n补丁完整源码位于本页附件源码包，对应提交 [e1cd06a](https://github.com/yy487/NEC-Mobile/commit/e1cd06a)。\r\n\r\n---\r\n\r\n本次由 v0.26.12-alpha 更新至 v1.0 正式版。支持 Android 8.0 及以上的 ARM64 设备，沿用原包名和签名，可覆盖安装。\r\r\n\r\r\n1. **支持 NFD 软盘镜像。** 接入 NFD R0／R1 读取能力，按文件签名识别版本，支持导入、启动、换盘和即时档装盘恢复，并补充镜像读取边界处理。\r\r\n2. **支持 ANEX86 BMP 字库。** 按文件内容识别字库，文件夹与 ZIP 导入不再要求固定名称；手动和全局导入同步支持，保留原文件。\r\r\n3. **内置 PC-98 原版 BIOS 与 N88-BASIC。** 自动准备运行环境，使用 ROM BASIC 启动的游戏无需再手动导入 BIOS。旧会话需选择“重新启动”使用新 ROM。\r\r\n4. **修复界面与游玩进程生命周期。** 启动等待上一实例完成保存与停止，系统重建后恢复会话，避免失效回调、重复启动和退出竞争。\r\r\n5. **修复快速输入积压。** 限制待处理的按键和鼠标短按，保留最终释放状态，避免停止触摸后继续执行旧操作。\r\r\n6. **降低内存峰值。** 封面采用按需加载与 8 MB 缓存；修改器减少 RAM 副本，加入搜索内存预算和取消操作。\r\r\n7. **完善自动保存与异常收尾。** 避免修改数值后立即切后台时遗漏保存，完成停止时的待处理请求，回收初始化失败后的音源对象。\r\r\n8. **继续会话时保留新设置。** 恢复硬件与盘位时，沿用当前字库、音量、画面和运行速度。\r\r\n9. **完善 ZIP 导入与存档处理。** 补齐展开量和条目数量限制，更新压缩存档相关处理。\r\r\n10. **更新中文、英文与日语文档。** 同步正式版说明，并补充与常见 PC-98 模拟方案的对比。\r\r\n",
       "assets": [
         {
+          "id": 816941277,
           "name": "NEC-Mobile-1.0-builtin-bios-arm64.apk",
-          "size": 10199395,
-          "downloads": 3,
+          "size": 10207795,
+          "downloads": 15,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-builtin-bios-arm64.apk"
         },
         {
+          "id": 816941239,
           "name": "NEC-Mobile-1.0-sources.zip",
-          "size": 8521188,
-          "downloads": 1,
+          "size": 8525307,
+          "downloads": 0,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-sources.zip"
         }
       ]
@@ -35,12 +62,14 @@
       "body": "本次由 v0.26.8-alpha 更新至 v0.26.12-alpha。\n\n1. **新增内置数值修改器。** 运行菜单提供搜索、逐次筛选、数值修改、锁定与撤销，支持候选结果分页和手动添加已知地址。\n2. **支持整数与 BCD 搜索。** 提供 8／16／32 位无符号、有符号整数，以及 1／2／4 字节 BCD。支持精确数值、未知初始值、增加、减少、变化、未变、范围和指定变化量筛选。\n3. **按游戏保存修改表。** 保存修改项名称、地址、格式和目标值，可单独启停锁定或停止全部锁定。读档、复位和重启后清空搜索结果与锁定，保留修改表。\n4. **接入 PC-98／PC-88 游戏内存。** PC-98 区分基础与扩展 RAM；PC-88 区分主 RAM、副 CPU RAM 和扩展 Bank。\n5. **压缩即时存档，降低存储占用。** 手动存档、快速存档和自动会话统一采用流式压缩。支持读取旧格式、读取后自动压缩，以及在数据占用页面批量压缩已有即时档并显示释放空间。\n6. **完善存档临时文件回收。** 压缩档读取时临时展开，操作完成后回收；覆盖存档时，写入成功后再切换槽位，失败时保留原槽。\n7. **兼容 PC-98 汉化字库。** 为已识别的取字转换例程增加扩展 Shift_JIS 字码适配。\n",
       "assets": [
         {
+          "id": 794930916,
           "name": "NEC-Mobile-0.26.12-arm64.apk",
           "size": 10123297,
-          "downloads": 1,
+          "downloads": 3,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.12-alpha/NEC-Mobile-0.26.12-arm64.apk"
         },
         {
+          "id": 794930918,
           "name": "NEC-Mobile-0.26.12-sources.zip",
           "size": 8511488,
           "downloads": 1,
@@ -58,12 +87,14 @@
       "body": "本次由 v0.26.6-alpha 更新至 v0.26.8-alpha，汇总 0.26.7 和 0.26.8 更新。\n\n1. **重做原生 UI 界面。** 采用深绿配色、PC-98／PC-88 顶部切换和底部导航。\n2. **优化游戏库与游戏管理。** 提供最近启动卡片、紧凑列表、游戏名称与磁盘名称搜索，以及软盘、硬盘、混合介质筛选。游戏管理页可编辑名称、机型和静音设置，并管理启动环境、盘位、字库、完整机器配置和磁盘文件。\n3. **新增实际游玩时长统计。** 游戏库显示累计时长，运行菜单显示本次与累计时长。\n4. **新增快速存档与快速读档。** 每款游戏提供独立快速槽，点击快存、快读按钮即可操作。工具球采用环形快捷布局，加入 Esc、Enter、空格和常用操作。\n5. **默认自动保存退出进度。** 切后台与正常退出时自动保存会话，再次启动可选择继续游戏或重新启动。减少相同进度的重复写入，退出保存失败时可重试。\n6. **支持滑动方向持续输入。** 滑动先触发一次，保持触摸 420 毫秒后持续按住，松手释放，支持转向。补齐 PC-98 BIOS 键盘连发，读档后重新应用输入配置。\n7. **优化用户数据占用。** DOS 目录转入 HDI 后自动回收应用内暂存副本，覆盖即时档时回收旧快照。新增数据占用明细与历史残留清理入口。\n8. **增加多选镜像导入。** 一次选择同款游戏的多张镜像，填写名称后导入，支持 PC-98 软硬盘混合组合。导入成功后清除搜索与筛选条件，返回游戏列表。\n9. **新增最近更新。** 底部导航提供更新日志页面，构建时自动同步项目 CHANGELOG，展示本版与历史版本记录。\n",
       "assets": [
         {
+          "id": 772659701,
           "name": "NEC-Mobile-0.26.8-arm64.apk",
           "size": 10086681,
-          "downloads": 1,
+          "downloads": 3,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.8-alpha/NEC-Mobile-0.26.8-arm64.apk"
         },
         {
+          "id": 772659702,
           "name": "NEC-Mobile-0.26.8-sources.zip",
           "size": 8491080,
           "downloads": 1,
@@ -81,12 +112,14 @@
       "body": "本次由 v0.26.4-alpha 更新至 v0.26.6-alpha。\n\n1. **新增可收起的工具球。** 游玩快捷按钮默认收起，点击展开。工具球支持拖动贴边，横竖屏分别记住位置。\n2. **新增 PC-98 启动环境自动准备。** 导入时识别游戏自带启动环境。明确缺少 DOS、且能确定启动文件时，自动生成该游戏专用的系统盘。也可手选数据盘和启动文件。标准版内置 FreeDOS(98)，本地构建可加入自备的 MS-DOS 启动盘和 XMS／EMS 驱动。\n3. **支持 PC-98 软硬盘混挂。** 软驱 A、软驱 B 与硬盘可分别配置，并选择从软驱 A 或硬盘启动。\n4. **新增存档盘和 DOS 维护盘。** 可在游玩中创建 1.2 MB FAT12 空白存档盘并装入指定软驱。创建的盘保存在游戏库，可再次装入或导出。标准版维护盘使用 FreeDOS(98)。\n5. **改进 DOS 目录和 ZIP 导入。** 默认使用内置 FreeDOS(98) 建立可写 HDI。遇到只切换旧盘符、目录并调用同名程序的简单 BAT，可优先推荐实际程序作为入口。\n6. **修复换碟问题。**\n7. **改进即时档恢复。** 读取即时档时恢复保存时的装盘和机器配置。配置不同时自动重启游玩进程。磁盘仍被即时档引用时，移除操作会提示。\n8. **采用 GPL v2。** NEC Mobile 自有代码采用 GPL v2。第三方组件保留各自的许可，源码包附内置 FreeDOS(98) 对应版本的内核和 FreeCOM 源码。\n\n文件对应\n\n| 文件 | 更新项 | 具体改动 |\n| --- | --- | --- |\n| app/src/main/java/org/necmobile/FloatingTools.java | 1 | 实现工具球展开、收起、拖动贴边和横竖屏位置保存。 |\n| app/src/main/java/org/necmobile/PlayerActivity.java | 1、4、6、7 | 接入工具球、游玩中新建存档盘、换碟反馈和重启读档。 |\n| app/src/main/java/org/necmobile/BootEnvironment.java | 2、4 | 选择启动环境，生成启动盘、空白存档盘和维护盘。 |\n| app/src/main/java/org/necmobile/GameLibrary.java | 2、3、4、7 | 启动环境和介质入库，保存默认盘位，按即时档引用保护磁盘。 |\n| app/src/main/java/org/necmobile/DosLibrary.java | 5 | 准备内置 FreeDOS HDI，推荐简单 BAT 所对应的实际程序。 |\n| app/src/main/java/org/necmobile/LibraryUi.kt | 2、3、5 | 接入启动环境、数据盘、启动文件、盘位与引导设备选择。 |\n| app/src/main/java/org/necmobile/MainActivity.java | 2、4、7 | 接入启动准备、内置盘创建与按存档环境重启。 |\n| app/src/main/java/org/necmobile/LaunchMedia.java | 3 | 独立保存软驱 A、B 与硬盘，校验引导设备。 |\n| app/src/main/java/org/necmobile/Native.java | 2、4、6 | 接入镜像探测、磁盘创建与换碟结果。 |\n| app/src/main/java/org/necmobile/StateSlots.java | 7 | 读取即时档保存的环境和盘位，检测磁盘引用。 |\n| native/dos_disk.cpp | 2、4、5 | 读写规则 FDI／D88 和 PC-98 HDI FAT12／FAT16，包括 FreeDOS HDI 的分区类型。 |\n| native/core_api.h、native/pc88/adapter.cpp | 6 | 适配运行中换碟的内核接口。 |\n| native/host.cpp | 3、6、7 | 管理初始盘位、换碟结果及即时档介质恢复。 |\n| native/pc98/adapter.cpp | 3、6 | 接入三盘位与引导设备，保留运行中换盘的模拟间隔。 |\n| native/snapshot_meta.h | 7 | 调整即时档机器配置比较规则。 |\n| third_party/fatfs/ffconf.h | 4 | 启用卷标写入。 |\n| third_party/np2kai-source/bios/bios1b.c | 3 | 按所选设备引导。 |\n| third_party/np2kai-source/sdl/libretro/libretro.c、third_party/np2kai-source/sdl/np2.c | 3 | 接收并应用初始盘位。 |\n| scripts/prepare_np2kai.py | 3 | 保留 NP2kai 引导与盘位补丁。 |\n| app/src/main/assets/dos/boot、blank、tools | 2、4、5 | 提供 FreeDOS 软盘、硬盘及维护盘模板和空白 FAT12。 |\n| app/build.gradle.kts、scripts/build.py | 2、5、8 | 标准构建使用 FreeDOS，支持本地构建加入自备 DOS。 |\n| COPYING、LICENSE.md、app/src/main/assets/licenses | 8 | 提供 GPL v2 原文、第三方许可索引和 DOS 来源说明。 |\n| third_party/freedos98、.gitignore、scripts/package_sources.py | 8 | 随源码包提供内核和 FreeCOM 的对应源码及版本说明。 |\n| README.md、README.en.md、README.ja.md、CHANGELOG.md、version.properties | 发布信息 | 同步三语说明及更新记录，更新为 0.26.6，versionCode 15。 |\n",
       "assets": [
         {
+          "id": 761646417,
           "name": "NEC-Mobile-0.26.6-arm64.apk",
           "size": 10004120,
-          "downloads": 3,
+          "downloads": 5,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.6-alpha/NEC-Mobile-0.26.6-arm64.apk"
         },
         {
+          "id": 761646419,
           "name": "NEC-Mobile-0.26.6-sources.zip",
           "size": 8455364,
           "downloads": 1,
@@ -104,12 +137,14 @@
       "body": "本次由 v0.26.3-alpha 更新至 v0.26.4-alpha。\n\n1. **默认内置 PC-98 DOS 系统模板。** 导入 DOS 游戏目录或 DOS ZIP 时自动准备启动环境，为游戏建立独立的可写 HDI。\n2. **新增滑动按键。** 上下左右滑动可对应小键盘 8/2/4/6 或方向键，每次手势触发一次按键。\n3. **支持选择轻触确认键。** 单指轻触可设置为 Enter 或空格，双指轻触发送另一确认键，设置按游戏保存。\n4. **新增操作预设与自动配置。** 提供六种预设，覆盖小键盘、方向键、Enter／空格、鼠标触控板和文字命令输入。自动配置优先使用已套用的预设，其次沿用上次方式，新游戏首次使用滑动按键。\n5. **新增按键／鼠标快捷切换。** 点击运行界面的按钮切换操作方式，长按打开设置。切换在当前触摸结束后生效，并释放上一种方式产生的输入。\n6. **增加鼠标通信检测与试用建议。** PC-88 和 PC-98 检查完整鼠标通信，通过快捷按钮提供“试用鼠标”建议，确认后按游戏记住选择。复位或读取即时档时清理旧的检测状态。\n7. **改善低频轮询菜单的短按响应。** 调整小键盘、方向键、Enter 和空格的按下与释放保持时间，改善快速轻触时的漏键问题。\n8. **优化屏幕键盘与状态刷新。** 展开键盘时收起鼠标左右键按钮，方便使用 BS、TAB 等按键。操作方式按钮根据状态变化更新，减少重复界面刷新。\n9. **修正 PC-88 共享端口的空闲输出。** 鼠标空闲或通信超时时返回中性电平，改善与共享摇杆端口的兼容性。\n",
       "assets": [
         {
+          "id": 755118002,
           "name": "NEC-Mobile-0.26.4-arm64.apk",
           "size": 9740678,
-          "downloads": 2,
+          "downloads": 4,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.4-alpha/NEC-Mobile-0.26.4-arm64.apk"
         },
         {
+          "id": 755117845,
           "name": "NEC-Mobile-0.26.4-sources.zip",
           "size": 6277785,
           "downloads": 1,
@@ -127,12 +162,14 @@
       "body": "本次由 v0.26.1-alpha 更新至 v0.26.3-alpha。\n\n1. **补齐 OPNA 节奏音源。** PC-88 和 PC-98 内置六个节奏 WAV。\n\n2. **修复 PC-98 资源文件大小写匹配。** 兼容导入后的小写文件名，保留上级目录大小写。\n\n3. **兼容边鼓采样名称。** 支持 RYM / RIM 两种名称，优先使用游戏配套或用户导入的采样。\n\n4. **修复 WAV 加载问题。** 修正长度计算、短读取、重复加载和数组释放问题，并修正 PC-98 FMGEN 文件定位返回值。\n\n5. **修复即时档恢复时的节奏采样内存处理。** 保留当前进程的采样缓冲。\n\n6. **新增 DOS 系统模板内置接入。** 支持本地构建附带系统模板并自动准备；工作目录、盘符和初始化命令收进高级启动设置。\n\n",
       "assets": [
         {
+          "id": 730126871,
           "name": "NEC-Mobile-0.26.3-arm64.apk",
           "size": 9592590,
-          "downloads": 3,
+          "downloads": 6,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.3-alpha/NEC-Mobile-0.26.3-arm64.apk"
         },
         {
+          "id": 730126875,
           "name": "NEC-Mobile-0.26.3-sources.zip",
           "size": 6168500,
           "downloads": 1,
@@ -150,12 +187,14 @@
       "body": "本次由 v0.2.4-alpha 更新至 v0.26.1-alpha。\n\n1. **更新 UI 界面，更加现代。**\n\n2. **扩展 PC-88 机器设置。** 提供 N88-V1(S)、N88-V1(H)、N88-V2、N、N80、N80-V2 六种 BASIC 模式，以及 4/8 MHz、主副 CPU 比例、副 CPU 调度、CPU 与软驱等待、DIP-SW、PCG、显示时序和调色板设置。修正 N80SR 复位时的 ROM 选择和不完整组合 ROM 的回退。\n\n3. **整理 PC-98 独立配置页。** 按游戏保存机型、CPU/FPU、内存、基频、倍率、声卡、MIDI 和混音器设置。\n\n4. **新增字库支持。** 游戏管理新增“字库设置 · FREECG98.BMP”入口，导入后立即保存选中状态，下次启动生效。支持 2048×2048、1 位未压缩 BMP，包括图像长度字段为 0 的样本。\n\n5. **修复编码问题导致的解压文件名乱码。** “游戏管理 → 修复磁盘名称编码”提供 GBK → Shift_JIS 恢复预览，可勾选后应用。适用于解压时把 SJIS 文件名按 GBK 解码的情况。\n\n6. **增加运行速度、画面和手机音频输出设置。** 支持 50%、100%、150%、200% 运行速度，音高随速度变化；全速模式静音并限制画面提交频率。画面支持 4:3、原始像素比例、填满与整数缩放，方向按游戏保存。\n\n7. **支持 PC-98 DOS 游戏目录与 ZIP。** 导入完整目录后，使用自备的可启动 DOS HDI 模板，选择 BAT/EXE/COM 入口、工作目录、DOS 盘符和初始化命令，建立每款游戏独立的可写 HDI。\n",
       "assets": [
         {
+          "id": 726125147,
           "name": "NEC-Mobile-0.26.1-arm64.apk",
           "size": 9376675,
-          "downloads": 2,
+          "downloads": 3,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.1-alpha/NEC-Mobile-0.26.1-arm64.apk"
         },
         {
+          "id": 726125145,
           "name": "NEC-Mobile-0.26.1-sources.zip",
           "size": 5974826,
           "downloads": 1,
@@ -173,12 +212,14 @@
       "body": "Android 8.0 及以上，ARM64。\n\n- 音频设备切换后重建输出，统一处理后台和音频占用。耳机断开后暂停，可从菜单继续。\n- 每款游戏提供 6 个手动即时存档槽，支持重新启动后读档，并恢复当时的装盘组合。\n- 导入 SF2 音色库后，可为 PC-88、PC-98 游戏启用本机 MIDI 合成。\n- 支持 D88 内嵌多盘、运行中换盘、相对触控板鼠标和按游戏保存机器配置。\n\n下载 `NEC-Mobile-0.2.4-alpha-arm64.apk` 安装。`NEC-Mobile-0.2.4-alpha-sources.zip` 包含应用、所需内核源码、构建脚本与许可文件。\n\n即时档保存机器运行状态，读取时使用磁盘当前内容。游戏内存档可通过导出磁盘副本保管。\n\n[简体中文](https://github.com/yy487/NEC-Mobile/blob/main/README.md) · [English](https://github.com/yy487/NEC-Mobile/blob/main/README.en.md) · [日本語](https://github.com/yy487/NEC-Mobile/blob/main/README.ja.md)\n",
       "assets": [
         {
+          "id": 717271141,
           "name": "NEC-Mobile-0.2.4-alpha-arm64.apk",
           "size": 5496414,
-          "downloads": 6,
+          "downloads": 7,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.2.4-alpha/NEC-Mobile-0.2.4-alpha-arm64.apk"
         },
         {
+          "id": 717271135,
           "name": "NEC-Mobile-0.2.4-alpha-sources.zip",
           "size": 4788332,
           "downloads": 2,

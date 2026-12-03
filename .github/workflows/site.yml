@@ -18,12 +18,22 @@ permissions:
   id-token: write
 
 concurrency:
-  group: github-pages
+  group: ${{ github.event_name == 'release' && 'github-pages-release-event' || 'github-pages' }}
   cancel-in-progress: false
 
 jobs:
+  refresh:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the website workflow on the permitted deployment branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
   mirror:
-    if: vars.NEC_MIRROR_ENABLED == 'true' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+    if: vars.NEC_MIRROR_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,6 +56,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NEC_MIRROR_ACCESS_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NEC_MIRROR_SECRET_KEY }}
   build:
+    if: github.event_name != 'release' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     defaults:
       run:
