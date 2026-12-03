@@ -13,6 +13,8 @@ args = parser.parse_args()
 app = args.app.resolve()
 resources = app / 'AppResources'
 shutil.copytree(ROOT / 'app/src/main/assets', resources, dirs_exist_ok=True)
+if app.parent.name.endswith('-iphonesimulator') and (ROOT/'work/ios-qa/Smoke.swift').is_file():
+    subprocess.run(['python3',str(ROOT/'scripts/smoke_ios.py'),'--fixtures',str(resources/'ImportUI')],check=True)
 (resources / 'updates').mkdir(exist_ok=True)
 shutil.copy2(ROOT / 'CHANGELOG.md', resources / 'updates/changelog.md')
 classes = ROOT / 'work/ios-options'

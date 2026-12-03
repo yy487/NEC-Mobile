@@ -5,35 +5,18 @@ import gzip
 import struct
 import os
 import subprocess
+import sys
+import threading
 import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-def run(*args): return subprocess.check_output(list(args), text=True, timeout=45).strip()
-runtimes = json.loads(run('xcrun', 'simctl', 'list', 'runtimes', '-j'))['runtimes']
-sdk_version = run('xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version')
-sdk = tuple(int(value) for value in sdk_version.split('.')[:2])
-compatible = [item for item in runtimes if item.get('isAvailable') and '.iOS-' in item['identifier']
-              and int(item['version'].split('.')[0]) == sdk[0]
-              and tuple(int(value) for value in item['version'].split('.')[:2]) <= sdk]
-if not compatible: raise SystemExit('No iOS simulator runtime matching active SDK ' + sdk_version)
-runtime = max(compatible, key=lambda item: tuple(int(value) for value in item['version'].split('.')))
-print('Testing iOS ' + runtime['version'] + ' with simulator SDK ' + sdk_version, flush=True)
-available = json.loads(run('xcrun', 'simctl', 'list', 'devices', 'available', '-j'))['devices'].get(runtime['identifier'], [])
-device_type = next((item['deviceTypeIdentifier'] for item in available if item['name'].startswith('iPhone') and item.get('deviceTypeIdentifier')), 'com.apple.CoreSimulator.SimDeviceType.iPhone-16')
-prepared = next((item for item in available if item['name'].startswith('iPhone')), None) if os.environ.get('GITHUB_ACTIONS') else None
-created = prepared is None
-device = run('xcrun', 'simctl', 'create', 'NEC Mobile CI', device_type, runtime['identifier']) if created else prepared['udid']
-try:
-    if not prepared or prepared['state'] != 'Booted': run('xcrun', 'simctl', 'boot', device)
-    subprocess.run(['xcrun', 'simctl', 'bootstatus', device, '-b'], check=True, timeout=600)
-    app = ROOT / 'work/ios-simulator/Release-iphonesimulator/NECMobile.app'
-    subprocess.run(['xcrun', 'simctl', 'install', device, str(app)], check=True, timeout=120)
-    initial_data = Path(run('xcrun', 'simctl', 'get_app_container', device, 'org.necmobile.ios', 'data'))
-    fixtures = initial_data / 'Documents/ImportUI'
+if len(sys.argv)==3 and sys.argv[1]=='--fixtures':
+    fixtures=Path(sys.argv[2])
     fixtures.mkdir(parents=True, exist_ok=True)
     header = bytearray(0x2b0); header[0x1c:0x20] = len(header).to_bytes(4, 'little')
     (fixtures / 'UI-Disks.d88').write_bytes(header * 2)
+    (fixtures / 'UI-Second.d88').write_bytes(header * 2)
     (fixtures / 'UI-Bad.d88').write_bytes(b'incomplete disk')
     # Use the distributable FreeDOS disk for the PC-98 Files picker and mount test.
     fdi = gzip.decompress((ROOT/'app/src/main/assets/dos/boot/freedos-v2.fdi.gz').read_bytes())
@@ -58,18 +41,43 @@ try:
     (dos / 'START.BAT').write_bytes(b'@ECHO OFF\r\nECHO UI DOS\r\nPAUSE\r\n')
     with zipfile.ZipFile(fixtures / 'UI-Archive.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('disk.d88', header)
+    raise SystemExit(0)
+
+def run(*args): return subprocess.check_output(list(args), text=True, timeout=60).strip()
+runtimes = json.loads(run('xcrun','simctl','list','runtimes','-j'))['runtimes']
+sdk_version=run('xcrun','--sdk','iphonesimulator','--show-sdk-version')
+sdk=tuple(int(v) for v in sdk_version.split('.')[:2])
+compatible=[r for r in runtimes if r.get('isAvailable') and '.iOS-' in r['identifier'] and int(r['version'].split('.')[0])==sdk[0] and tuple(map(int,r['version'].split('.')[:2]))<=sdk]
+if not compatible: raise SystemExit('No iOS simulator runtime matching '+sdk_version)
+runtime=max(compatible,key=lambda r:tuple(map(int,r['version'].split('.'))))
+available=json.loads(run('xcrun','simctl','list','devices','available','-j'))['devices'].get(runtime['identifier'],[])
+prepared=next((d for d in available if d['name'].startswith('iPhone')),None)
+created=prepared is None
+device=run('xcrun','simctl','create','NEC Mobile CI','com.apple.CoreSimulator.SimDeviceType.iPhone-16',runtime['identifier']) if created else prepared['udid']
+print('Testing iOS '+runtime['version']+' with '+device,flush=True)
+try:
+    if not prepared or prepared['state']!='Booted': run('xcrun','simctl','boot',device)
+    subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,timeout=600)
     result_bundle = ROOT / 'work/ios-import-ui.xcresult'
     plans = list((ROOT / 'work/ios-simulator').rglob('*.xctestrun'))
     if len(plans) != 1: raise SystemExit(f'Expected one simulator XCTest plan, found {plans}')
     ui_passed = False
     with (ROOT / 'work/ios-import-ui.log').open('w', encoding='utf-8') as log:
         try:
-            check = subprocess.run(['xcodebuild', 'test-without-building','-xctestrun',str(plans[0]), '-destination', 'id=' + device,
+            check = subprocess.Popen(['xcodebuild', 'test-without-building','-xctestrun',str(plans[0]), '-destination', 'id=' + device,
             '-resultBundlePath', str(result_bundle), '-parallel-testing-enabled', 'NO',
             '-only-testing:NECMobileImportUITests', 'CODE_SIGNING_ALLOWED=NO'],
-                stdout=log, stderr=subprocess.STDOUT, timeout=900)
-            ui_passed = check.returncode == 0
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
+            def report():
+                for line in check.stdout:
+                    log.write(line)
+                    if line.startswith('Test Case ') or ': error:' in line:
+                        log.flush();print(line.strip()[:1500],flush=True)
+            reader=threading.Thread(target=report,daemon=True);reader.start()
+            ui_passed=check.wait(timeout=900)==0
+            reader.join()
         except subprocess.TimeoutExpired:
+            check.kill();check.wait();reader.join(timeout=5)
             (ROOT / 'work/ios-import-ui').mkdir(exist_ok=True)
             run('xcrun','simctl','io',device,'screenshot',str(ROOT/'work/ios-import-ui/timeout.png'))
             print((ROOT / 'work/ios-import-ui.log').read_text(encoding='utf-8')[-14000:], flush=True)

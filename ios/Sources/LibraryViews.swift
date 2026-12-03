@@ -158,7 +158,10 @@ private struct PickerAnchor:UIViewControllerRepresentable {
                         try? fileManager.createDirectory(at:temp,withIntermediateDirectories:true)
                         try? Data(repeating:0,count:4096).write(to:temp.appendingPathComponent("pending"))
                         let fixture=store.files.root.deletingLastPathComponent().appendingPathComponent("ImportUI")
-                        try? fileManager.copyItem(at:fixture.appendingPathComponent("UI-Disks.d88"),to:fixture.appendingPathComponent("UI-Second.d88"))
+                        if !fileManager.fileExists(atPath:fixture.path) {
+                            do {try fileManager.copyItem(at:LibraryFiles.assets.appendingPathComponent("ImportUI"),to:fixture)}
+                            catch {store.error="测试文件准备失败："+error.localizedDescription}
+                        }
                     }
                 }
 #endif

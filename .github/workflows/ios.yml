@@ -53,20 +53,18 @@ jobs:
       - name: Build simulator app
         if: matrix.target == 'simulator'
         run: python3 scripts/build_ios.py --simulator --flow
-      - name: Exercise import, play, input, states, background recovery and storage
+      - name: Preserve the exact XCTest runner and app
         if: matrix.target == 'simulator'
-        run: python3 scripts/smoke_ios.py
+        working-directory: work/ios-simulator
+        run: |
+          find . \( -name '*.app' -o -name '*.xctestrun' -o -name '*.framework' -o -name '*.xctest' \) -print0 -prune |
+            tar -czf ../../release/ios-flow-products.tar.gz --null -T -
       - uses: actions/upload-artifact@v6
-        if: always() && matrix.target == 'simulator'
+        if: matrix.target == 'simulator'
         with:
-          name: iOS-playthrough
-          path: |
-            work/ios-smoke.log
-            work/ios-runtime.log
-            work/ios-import-ui.log
-            work/ios-import-ui/
-            work/ios-smoke/
-          retention-days: 14
+          name: iOS-flow-products
+          path: release/ios-flow-products.tar.gz
+          retention-days: 3
       - uses: actions/upload-artifact@v6
         if: success() && matrix.target == 'simulator'
         with:
@@ -80,8 +78,37 @@ jobs:
           path: |
             work/ios-device/CMakeFiles/CMakeConfigureLog.yaml
             work/ios-simulator/CMakeFiles/CMakeConfigureLog.yaml
-  package:
+  playthrough:
     needs: build
+    if: success() && !inputs.device_only
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: iOS-flow-products
+          path: work/transfer
+      - name: Run the Files picker and emulator playthrough
+        shell: bash
+        run: |
+          mkdir -p work/ios-simulator
+          tar -xzf work/transfer/ios-flow-products.tar.gz -C work/ios-simulator
+          python3 -u scripts/smoke_ios.py 2>&1 | tee work/ios-flow.log
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: iOS-playthrough
+          path: |
+            work/ios-flow.log
+            work/ios-smoke.log
+            work/ios-runtime.log
+            work/ios-import-ui.log
+            work/ios-import-ui/
+            work/ios-smoke/
+          retention-days: 14
+  package:
+    needs: playthrough
     if: success() && !inputs.device_only
     runs-on: ubuntu-latest
     steps:
