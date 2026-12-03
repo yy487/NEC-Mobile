@@ -1,6 +1,8 @@
 """Run one simulator smoke session against both bundled emulator cores."""
 from pathlib import Path
 import json
+import gzip
+import struct
 import os
 import subprocess
 import time
@@ -33,6 +35,22 @@ try:
     header = bytearray(0x2b0); header[0x1c:0x20] = len(header).to_bytes(4, 'little')
     (fixtures / 'UI-Disks.d88').write_bytes(header * 2)
     (fixtures / 'UI-Bad.d88').write_bytes(b'incomplete disk')
+    # Use the distributable FreeDOS disk for the PC-98 Files picker and mount test.
+    fdi = gzip.decompress((ROOT/'app/src/main/assets/dos/boot/freedos-v2.fdi.gz').read_bytes())
+    offset, length, sector_size, sectors, heads, cylinders = struct.unpack_from('<6I', fdi, 8)
+    assert sector_size == 1024 and heads == 2 and cylinders * heads <= 163 and sectors <= 26
+    assert length == cylinders * heads * sectors * sector_size
+    nfd = bytearray(288 + 16 * 163 * 26 + 16)
+    nfd[:15] = b'T98FDDIMAGE.R0\0'
+    struct.pack_into('<I', nfd, 272, len(nfd)); nfd[277] = heads
+    for track in range(163):
+        for sector in range(26):
+            at = 288 + (track * 26 + sector) * 16
+            nfd[at] = 255
+            if track < heads * cylinders and sector < sectors:
+                nfd[at:at + 5] = bytes([track // heads, track % heads, sector + 1, 3, 1])
+                nfd[at + 10] = 0x90
+    (fixtures/'UI-NFD.nfd').write_bytes(nfd + fdi[offset:offset + length])
     folder = fixtures / 'UIFolder'; folder.mkdir(exist_ok=True)
     (folder / 'disk.d88').write_bytes(header)
     (folder / 'EMPTY.TXT').write_bytes(b'')

@@ -16,6 +16,10 @@ concurrency:
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios-ci]')
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.device_only && '["device"]' || '["device","simulator"]') }}
     runs-on: macos-15-intel
     timeout-minutes: 55
     steps:
@@ -32,26 +36,28 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           cmake --version
       - name: Build iPhone and iPad IPA
+        if: matrix.target == 'device'
         run: python3 scripts/build_ios.py
       - name: Upload device IPA
+        if: matrix.target == 'device'
         uses: actions/upload-artifact@v6
         with:
           name: NEC-Mobile-iOS-device
           path: release/NEC-Mobile-iOS-unsigned.ipa
           retention-days: 14
       - name: Prepare existing simulator fixtures and driver
-        if: ${{ !inputs.device_only }}
+        if: matrix.target == 'simulator'
         run: |
           mkdir -p work/ios-qa
           git show 189584daea34fa9b22670a1aa3649cdfc2df6516:ios/Sources/Smoke.swift > work/ios-qa/Smoke.swift
       - name: Build simulator app
-        if: ${{ !inputs.device_only }}
+        if: matrix.target == 'simulator'
         run: python3 scripts/build_ios.py --simulator --flow
       - name: Exercise import, play, input, states, background recovery and storage
-        if: ${{ !inputs.device_only }}
+        if: matrix.target == 'simulator'
         run: python3 scripts/smoke_ios.py
       - uses: actions/upload-artifact@v6
-        if: always() && !inputs.device_only
+        if: always() && matrix.target == 'simulator'
         with:
           name: iOS-playthrough
           path: |
@@ -62,17 +68,30 @@ jobs:
             work/ios-smoke/
           retention-days: 14
       - uses: actions/upload-artifact@v6
-        if: success() && !inputs.device_only
+        if: success() && matrix.target == 'simulator'
         with:
-          name: NEC-Mobile-iOS
-          path: |
-            release/NEC-Mobile-iOS-unsigned.ipa
-            release/NEC-Mobile-iOS-simulator.zip
+          name: NEC-Mobile-iOS-simulator
+          path: release/NEC-Mobile-iOS-simulator.zip
           retention-days: 14
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: iOS-build-diagnostics
+          name: iOS-build-diagnostics-${{ matrix.target }}
           path: |
             work/ios-device/CMakeFiles/CMakeConfigureLog.yaml
             work/ios-simulator/CMakeFiles/CMakeConfigureLog.yaml
+  package:
+    needs: build
+    if: success() && !inputs.device_only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: NEC-Mobile-iOS-*
+          path: release
+          merge-multiple: true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: NEC-Mobile-iOS
+          path: release/
+          retention-days: 14

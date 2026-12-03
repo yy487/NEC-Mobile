@@ -53,7 +53,7 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         picker.modalPresentationStyle=UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
 #if NEC_FLOW_CHECK
         if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures"){
-            picker.directoryURL=fileManager.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ImportUI",isDirectory:true)
+            picker.directoryURL=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ImportUI",isDirectory:true)
         }
 #endif
         presenting=true;activePicker=picker;selected=complete
