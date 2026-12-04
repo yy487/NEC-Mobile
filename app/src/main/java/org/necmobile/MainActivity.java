@@ -30,6 +30,7 @@ public final class MainActivity extends ComponentActivity {
     private int platform;
     private GameLibrary games;
     private LibraryUi ui;
+    private StorageFeed storageFeed;
     private List<GameLibrary.Game> entries = new ArrayList<>();
     private static final class Cover {
         final File file;
@@ -46,11 +47,14 @@ public final class MainActivity extends ComponentActivity {
     private boolean busy;
     private Library.Disk exporting;
     private String resourceGameId;
-    private List<Uri> pendingImages = new ArrayList<>();
+    private final Deque<GameImport> imports=new ArrayDeque<>();
+    private boolean renameImport;
+    private int importCount, importedDisks;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         ui = new LibraryUi(this);
+        storageFeed = new StorageFeed(this,ui,io,uiHandler);
         setContentView(ui.createView());
         selectPlatform(getSharedPreferences("library-ui", MODE_PRIVATE).getInt("platform", 98));
         if (getIntent().getBooleanExtra("updates",false)) ui.openUpdates();
@@ -124,6 +128,7 @@ public final class MainActivity extends ComponentActivity {
         io.execute(() -> {
             try {
                 List<GameLibrary.Game> loaded = selected.list();
+                for(int i=0;i<loaded.size();i++) loaded.get(i).desktopIcon=i%6;
                 loaded.sort(Comparator.comparingLong((GameLibrary.Game game) -> game.played).reversed());
                 Map<String, Cover> images = new HashMap<>();
                 Set<String> resumable = new HashSet<>();
@@ -143,6 +148,9 @@ public final class MainActivity extends ComponentActivity {
         });
     }
     private <T> void perform(String text, Callable<T> operation, Consumer<T> complete) {
+        perform(text,operation,complete,true);
+    }
+    private <T> void perform(String text, Callable<T> operation, Consumer<T> complete, boolean refreshGames) {
         if (busy) return;
         busy = true; setProgress(text);
         io.execute(() -> {
@@ -151,7 +159,7 @@ public final class MainActivity extends ComponentActivity {
                 postUi(() -> {
                     busy = false;
                     if (isFinishing()) return;
-                    setProgress(""); refresh(); complete.accept(result); ui.changed();
+                    setProgress(""); if(refreshGames) refresh(); complete.accept(result); ui.changed();
                 });
             } catch (Exception exception) {
                 postUi(() -> { busy = false; if (!isFinishing()) { setProgress("操作未完成"); error(exception); } });
@@ -167,6 +175,12 @@ public final class MainActivity extends ComponentActivity {
         } else startFresh(game);
     }
     private void startFresh(GameLibrary.Game game) {
+        if(platform==88 && !game.startupReady){
+            LaunchMedia defaults=LaunchMedia.defaults(game);
+            try {defaults.validate(game,platform);}
+            catch(IOException invalid){ui.openLaunch(game,false);return;}
+            launch(game,defaults,true);return;
+        }
         if (platform == 98 && game.startupPolicy.equals("auto") && game.startupPlanVersion < BootEnvironment.PLAN_VERSION) {
             GameLibrary selected = games;
             perform("正在重新识别启动环境…", () -> selected.refreshStartup(game.id), prepared -> {
@@ -184,6 +198,12 @@ public final class MainActivity extends ComponentActivity {
         launch(displayed, media, remember, -1);
     }
     void continueSession(GameLibrary.Game game) { launch(game, null, false, StateSlots.AUTO); }
+    void playFromDesktop(GameLibrary.Game game) {
+        if(hasSession(game.id))continueSession(game);else startFresh(game);
+    }
+    void restartGame(GameLibrary.Game game) {
+        if(!busy)ui.showChoices("从启动盘重新启动？",new String[]{"重新启动","取消"},-1,i->{if(i==0)startFresh(game);});
+    }
     private void launch(GameLibrary.Game displayed, LaunchMedia requestedMedia, boolean remember, int restoreSlot) {
         boolean resume = restoreSlot >= 0;
         if (busy) return;
@@ -329,31 +349,55 @@ public final class MainActivity extends ComponentActivity {
     void chooseGameResources(GameLibrary.Game game) { resourceGameId = game.id; chooseFile(61, true); }
     void addGame() {
         if (busy) return;
-        cancelImageImport(); ui.openImport();
+        cancelImport(); ui.openImport();
     }
-    void chooseImport(int which) {
-        if (busy || which < 0 || which > (platform == 98 ? 3 : 1)) return;
-        cancelImageImport();
-        if (which == 0 || which == 2) {
+    void chooseGameSource(boolean folder,boolean rename) {
+        if(busy)return;
+        cancelImport();renameImport=rename;
+        if(folder){
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); startActivityForResult(intent, which == 2 ? 66 : 21);
-        } else chooseFile(which == 3 ? 65 : 20, false);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); startActivityForResult(intent,21);
+        }else chooseFile(22,true);
     }
-    void chooseImages() { chooseFile(22, true); }
-    void cancelImageImport() { pendingImages = new ArrayList<>(); }
-    void importImages(String name) {
-        GameLibrary selected = games;
-        List<Uri> images = new ArrayList<>(pendingImages);
-        perform("正在导入磁盘镜像…", () -> selected.importImages(images, name), imported -> {
-            cancelImageImport(); ui.importFinished(); setProgress("已添加到游戏库");
-        });
+    void cancelImport(){imports.clear();importCount=importedDisks=0;}
+    private void nextImport(){
+        GameImport plan=imports.peek();
+        if(plan==null){
+            ui.importFinished();
+            setProgress("游戏库已就绪 · "+importCount+" 款游戏，"+importedDisks+" 张盘");
+            return;
+        }
+        boolean dos=plan.images==0;
+        ui.reviewImport(plan,renameImport);
+        if(!plan.mixed() && (!renameImport || dos))acceptImport(dos,plan.title);
+    }
+    void acceptImport(boolean dos,String title){
+        GameImport plan=imports.peek();
+        if(plan==null||busy)return;
+        Uri uri=plan.sources.get(0);GameLibrary selected=games;
+        if(dos){
+            perform("正在准备 DOS 游戏目录…",()->{
+                DosLibrary library=new DosLibrary(this);DosLibrary.Draft draft=library.stage(uri,plan.zip);
+                try{return new Object[]{draft,library.templates()};}
+                catch(Exception error){library.discard(draft);throw error;}
+            },result->{
+                @SuppressWarnings("unchecked") List<DosLibrary.Template> templates=(List<DosLibrary.Template>)result[1];
+                DosLibrary.Draft draft=(DosLibrary.Draft)result[0];
+                draft.game.name=title;ui.openDos(draft,templates);
+            },false);
+        }else perform("正在添加 "+plan.title+"…",()->plan.folder?selected.importFolder(uri,title):
+                plan.zip?selected.importZip(uri,title):selected.importImages(plan.sources,title),this::imported);
+    }
+    private void imported(GameLibrary.Game game){
+        importCount++;importedDisks+=GameLibrary.media(game).size();
+        imports.remove();nextImport();
     }
     private void chooseFile(int request, boolean multiple) {
         if (busy) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(request == 20 || request == 65 ? "application/zip" : "*/*");
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request == 20 || multiple); startActivityForResult(intent, request);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multiple); startActivityForResult(intent,request);
     }
     void manage(GameLibrary.Game game) {
         if (busy) return;
@@ -425,30 +469,53 @@ public final class MainActivity extends ComponentActivity {
             case "midi": soundFonts(); break;
             case "guide": ui.openGuide(); break;
             case "license": licenses(); break;
-            case "audio": HostAudio.settings(this); break;
-            case "storage": storage(); break;
+            case "audio": HostAudio.settings(this,ui); break;
             case "dos": chooseDosTemplate(); break;
         }
     }
-    void storage() {
-        storage("");
+    void storageVisible(boolean visible) {storageFeed.visible(visible);}
+    void configureToolRing(){
+        boolean desktop=getSharedPreferences("library-ui",MODE_PRIVATE).getBoolean("desktop",false);
+        ToolRing.edit(this,null,platform,()->desktop?new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert):new AlertDialog.Builder(this),
+                ()->setProgress("全局工具球布局已保存"));
     }
-    private void storage(String message) {
-        perform("正在统计应用文件…", () -> AppStorage.inspect(this), usage -> ui.showStorage(usage, message));
+    void retryStorage() {storageFeed.request();}
+    void manageStorageGame(int targetPlatform,String id) {
+        if(busy) return;
+        if(platform!=targetPlatform) selectPlatform(targetPlatform);
+        GameLibrary library=games;
+        perform("正在打开游戏…",()->library.find(id),game->{
+            if(game!=null) ui.openManagement(game);
+        },false);
     }
-    void cleanStorage() {
-        perform("正在清理残留…", () -> AppStorage.clean(this), removed -> {
-            storage("已释放 " + android.text.format.Formatter.formatFileSize(this, removed));
-        });
-    }
-    void compressStates() {
-        perform("正在压缩已有即时档…", () -> AppStorage.compressStates(this), removed -> {
-            storage("即时档压缩完成，已释放 " + android.text.format.Formatter.formatFileSize(this, removed));
+    void applyStorage(List<AppStorage.Entry> entries, boolean compress) {
+        if(busy || entries.isEmpty())return;
+        busy=true;storageFeed.beginEdit();
+        setProgress(compress?"正在压缩所选存档…":"正在清理所选项目…");
+        io.execute(()->{
+            String result;
+            try { result=AppStorage.apply(this,entries,compress); }
+            catch(Exception failure){result="操作未完成："+failure.getLocalizedMessage();}
+            final String message=result;
+            try{
+                AppStorage.Usage after=storageFeed.snapshot();
+                postUi(()->{
+                    storageFeed.installed(after,message);
+                    busy=false;setProgress("");
+                    if(entries.stream().anyMatch(e->e.action==AppStorage.Action.DISK || e.action==AppStorage.Action.SLOT))refresh();
+                });
+            }catch(Exception failure){
+                postUi(()->{
+                    busy=false;setProgress("");ui.storageError(message+"。占用统计未完成："+failure.getLocalizedMessage());
+                    storageFeed.endEdit();
+                });
+            }
         });
     }
     void chooseDosTemplate() { chooseFile(70, false); }
     String preferredDosTemplate() { return getSharedPreferences("dos", MODE_PRIVATE).getString("template", ""); }
     void discardDos(DosLibrary.Draft draft) {
+        cancelImport();
         io.execute(() -> { try { new DosLibrary(this).discard(draft); } catch (Exception ignored) {} });
     }
     void finishDos(DosLibrary.Draft draft, DosLibrary.Template template, String entry, String directory, String drive, String initialization) {
@@ -457,7 +524,7 @@ public final class MainActivity extends ComponentActivity {
         io.execute(() -> {
             try {
                 GameLibrary.Game game = new DosLibrary(this).commit(draft, template, entry, directory, drive, initialization);
-                postUi(() -> { busy = false; setProgress("DOS 游戏硬盘已建立"); ui.dosFinished(); refresh(); });
+                postUi(() -> { busy = false; ui.dosFinished(); refresh(); imported(draft.game); });
             } catch (Exception error) {
                 postUi(() -> { busy = false; setProgress(""); ui.dosFailed(error.getMessage()); });
             }
@@ -467,13 +534,17 @@ public final class MainActivity extends ComponentActivity {
         SoundFonts fonts = new SoundFonts(this); List<File> files = fonts.list(); File active = fonts.selected();
         List<String> names = new ArrayList<>();
         for (File file : files) names.add(fonts.name(file) + (file.equals(active) ? " · 当前" : ""));
-        names.add("导入 SF2 音色库…");
+        names.add("导入自己的音色库（SF2）…");
         ui.showChoices("MIDI 音色库", names.toArray(new String[0]), files.indexOf(active), index -> {
             if (index == files.size()) { chooseFile(50, false); return; }
             File selected = files.get(index);
+            if(fonts.bundled(selected)){
+                if(!selected.equals(active))perform("正在切换音色…",()->{fonts.select(selected);return true;},ignored->setProgress("已选择内置通用音色，下次启动生效"));
+                return;
+            }
             ui.showChoices(fonts.name(selected), new String[]{"设为当前音色库", "移除音色库"}, -1, choice -> {
                 if (choice == 0) perform("正在选择音色库…", () -> { fonts.select(selected); return true; }, ignored -> setProgress("已选择，下次启动生效"));
-                else new AlertDialog.Builder(this).setTitle("移除此音色库？").setMessage("启用 MIDI 的游戏需选择另一份音色库。")
+                else new AlertDialog.Builder(this).setTitle("移除此音色库？").setMessage(selected.equals(active)?"下次启用 MIDI 时会使用内置通用音色。":"此文件将从应用中移除。")
                         .setPositiveButton("移除", (confirm, which) -> perform("正在移除音色库…", () -> { fonts.remove(selected); return true; }, ignored -> {}))
                         .setNegativeButton("取消", null).show();
             });
@@ -511,31 +582,11 @@ public final class MainActivity extends ComponentActivity {
         }
         if (result != RESULT_OK || data == null) return;
         GameLibrary selected = games;
-        if (request == 22) {
+        if(request==22 || request==21){
             List<Uri> locations = uris(data);
-            perform("正在读取镜像名称…", () -> {
-                if (locations.size() > 512) throw new IOException("请选择单款游戏的磁盘镜像");
-                List<String> names = new ArrayList<>();
-                for (Uri uri : locations) names.add(selected.legacy.name(uri));
-                return names;
-            }, names -> { pendingImages = locations; ui.imagesSelected(names, imageTitle(locations,names)); });
-        } else if (request == 20 || request == 21) {
-            List<Uri> locations = uris(data);
-            if (locations.isEmpty()) return;
-            perform("正在读取来源名称…", () -> {
-                List<String> names = new ArrayList<>();
-                for (Uri uri : locations) {
-                    String name = request == 21 ? selected.legacy.name(android.provider.DocumentsContract.buildDocumentUriUsingTree(uri,android.provider.DocumentsContract.getTreeDocumentId(uri))) : selected.legacy.name(uri).replaceFirst("(?i)\\.zip$","");
-                    names.add(name.substring(0,Math.min(80,name.length())));
-                }
-                return names;
-            }, names -> confirmImportNames(names, titles -> perform("正在添加游戏…", () -> {
-                for (int index=0; index<locations.size(); index++) {
-                    if (request == 20) selected.importZip(locations.get(index),titles.get(index));
-                    else selected.importFolder(locations.get(index),titles.get(index));
-                }
-                return true;
-            }, done -> { ui.importFinished(); setProgress("已添加到游戏库"); })));
+            int target=platform;
+            perform("正在识别游戏内容…",()->GameImport.inspect(this,selected,target,locations,request==21),
+                    plans->{imports.addAll(plans);nextImport();},false);
         } else if (request == 10) {
             List<Uri> locations = uris(data);
             perform("正在导入系统资源…", () -> { int count = 0; for (Uri uri : locations) count += selected.legacy.importRoms(uri); return count; },
@@ -543,17 +594,6 @@ public final class MainActivity extends ComponentActivity {
         } else if (request == 50 && data.getData() != null) {
             Uri uri = data.getData();
             perform("正在导入 SF2…", () -> new SoundFonts(this).importFile(uri), font -> setProgress("音色库已选择，可在游戏系统设置中启用 MIDI"));
-        } else if (request == 65 || request == 66) {
-            if (data.getData() == null) return;
-            Uri location = data.getData();
-            perform("正在准备 DOS 游戏目录…", () -> {
-                DosLibrary library = new DosLibrary(this);
-                DosLibrary.Draft draft = library.stage(location, request == 65);
-                return new Object[]{draft, library.templates()};
-            }, ready -> {
-                @SuppressWarnings("unchecked") List<DosLibrary.Template> templates = (List<DosLibrary.Template>) ready[1];
-                ui.openDos((DosLibrary.Draft) ready[0], templates);
-            });
         } else if (request == 70 && data.getData() != null) {
             Uri location = data.getData();
             perform("正在导入 DOS 系统模板…", () -> {
@@ -589,39 +629,6 @@ public final class MainActivity extends ComponentActivity {
         else if (data.getData() != null) values.add(data.getData());
         return values;
     }
-    private String imageTitle(List<Uri> locations, List<String> names) {
-        String parent = null;
-        for (Uri uri : locations) {
-            if (!"com.android.externalstorage.documents".equals(uri.getAuthority())) { parent=null; break; }
-            String path = android.provider.DocumentsContract.getDocumentId(uri);
-            int slash = path.lastIndexOf('/');
-            if (slash < 0 || (parent != null && !parent.equals(path.substring(0,slash)))) { parent=null; break; }
-            parent=path.substring(0,slash);
-        }
-        String value = parent == null ? (names.isEmpty() ? "游戏" : names.get(0).replaceFirst("\\.[^.]+$","")) :
-                parent.substring(Math.max(parent.lastIndexOf('/'),parent.lastIndexOf(':'))+1);
-        return value.isEmpty() ? "游戏" : value.substring(0,Math.min(80,value.length()));
-    }
-    private void confirmImportNames(List<String> defaults, Consumer<List<String>> submit) {
-        LinearLayout form=Ui.column(this); CheckBox manual=new CheckBox(this); manual.setText("手动填写游戏名"); form.addView(manual);
-        List<EditText> fields = new ArrayList<>();
-        for (String name : defaults) {
-            EditText field=new EditText(this); field.setSingleLine(true); field.setText(name); field.setEnabled(false);
-            field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
-            fields.add(field); form.addView(field);
-        }
-        manual.setOnCheckedChangeListener((button, checked)->{ for (EditText field:fields) field.setEnabled(checked); });
-        ScrollView scroll=new ScrollView(this); scroll.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("添加到游戏库").setView(scroll).setPositiveButton("添加",null).setNegativeButton("取消",null).show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            List<String> names=new ArrayList<>();
-            for (int i=0;i<fields.size();i++) {
-                String name=manual.isChecked()?fields.get(i).getText().toString().trim():defaults.get(i);
-                if (name.isEmpty()) { fields.get(i).setError("请输入游戏名"); return; } names.add(name);
-            }
-            dialog.dismiss(); submit.accept(names);
-        });
-    }
     private void error(Exception exception) {
         if (!isFinishing()) ui.showError(exception.getMessage());
     }
@@ -646,6 +653,7 @@ public final class MainActivity extends ComponentActivity {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) covers.evictAll();
     }
     @Override protected void onDestroy() {
+        if(storageFeed!=null)storageFeed.visible(false);
         destroyed = true; uiHandler.removeCallbacksAndMessages(null); covers.evictAll(); coverFiles.clear();
         super.onDestroy();
     }

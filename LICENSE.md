@@ -16,6 +16,7 @@ The original copyright notices and licensing terms of the components below accom
 | Optional PC-98 system BIOS and N88-BASIC ROM | Original NEC / Microsoft ROM supplied by the builder for `builtin-bios` builds; separate from the application and core licenses | [ROM provenance and copyright](app/src/main/assets/licenses/PC98-BIOS.txt) |
 | NP2kai PC-98 core | Copyright (c) 2017 AZO and the contributors named in its source. MIT license and the component-specific terms retained in the source tree | [NP2kai license](third_party/np2kai-source/LICENSE), [component notices](third_party/np2kai-source/LICENSES/), [application notices](app/src/main/assets/licenses/) |
 | TinySoundFont v0.9 | Copyright (C) 2017–2025 Bernhard Schelling, based on SFZero by Steve Folta. MIT license | [TinySoundFont notice](app/src/main/assets/licenses/TinySoundFont-MIT.txt) |
+| TimGM6mb General MIDI SoundFont | Copyright 2004 Tim Brechbill and 2010 David Bolton. GPL-2.0-only. The editable SF2 is included unmodified in the source package | [SoundFont notice](app/src/main/assets/licenses/TimGM6mb.txt), [GPL version 2](COPYING) |
 | FatFs R0.16 | Copyright (C) 2025, ChaN. Redistribution with the original notice | [FatFs notice](app/src/main/assets/licenses/FatFs.txt) |
 | libretro API headers | Copyright (C) 2010–2024 The RetroArch team. MIT license | [libretro notice](app/src/main/assets/licenses/libretro-header.txt) |
 

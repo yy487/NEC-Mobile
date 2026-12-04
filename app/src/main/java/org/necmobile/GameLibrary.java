@@ -33,6 +33,7 @@ final class GameLibrary {
         int startupPlanVersion;
         final Map<String, GeneratedMedia> generatedMedia = new LinkedHashMap<>();
         int mode, firstIndex, secondIndex;
+        int desktopIcon;
         final Map<String,String> machineOptions = new LinkedHashMap<>();
         final List<Library.Disk> media = new ArrayList<>();
         Library.Disk disk(String file) {
@@ -474,8 +475,7 @@ final class GameLibrary {
         }
         if (!game.firmwareRevision.isEmpty()) configuration += "firmware_revision=" + game.firmwareRevision + "\n";
         if (configuration.contains("midi_enabled=ON\n")) {
-            File soundfont=new SoundFonts(context).selected();
-            if (soundfont==null) throw new IOException("此游戏启用了 MIDI，请先从“设置 → MIDI 音色库”导入并选择 SF2，或关闭本游戏的 MIDI。");
+            File soundfont=new SoundFonts(context).prepareSelected();
             configuration+="midi_soundfont="+soundfont.getAbsolutePath()+"\n";
         }
         FileOutputStream output=settings.startWrite();

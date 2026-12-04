@@ -24,11 +24,13 @@ final class FloatingTools extends FrameLayout {
     private final Rect safe = new Rect(), movement = new Rect();
     private final int size, margin, slop;
     private String positionKey;
-    private boolean expanded, leftEdge, dragging;
+    private boolean expanded, leftEdge, dragging, longPressed;
+    private final Runnable holdBall=this::ballLongPress;
+    private void ballLongPress(){if(pointer>=0 && !dragging){longPressed=true;ball.performLongClick();}}
     private float vertical = 1, x, y, downX, downY, downRawX, downRawY;
     private int pointer = -1;
 
-    FloatingTools(Activity activity, List<View> shortcuts, Runnable onCollapse) {
+    FloatingTools(Activity activity, Runnable onCollapse, Runnable configure) {
         super(activity);
         this.onCollapse = onCollapse;
         preferences = activity.getSharedPreferences("player", 0);
@@ -46,6 +48,17 @@ final class FloatingTools extends FrameLayout {
                 }
             }
         };
+        panel.setBackground(Ui.background(0xe010151f, Ui.dp(activity, 160)));
+        panel.setClipToOutline(true);
+        panel.setVisibility(GONE);
+        addView(panel);
+        ball = Ui.button(activity, "≡", this::toggle);
+        ball.setOnLongClickListener(v->{collapse();configure.run();return true;});
+        styleBall(activity);
+    }
+    void shortcuts(List<View> shortcuts) {
+        Activity activity=(Activity)getContext();
+        collapse();panel.removeAllViews();
         for (View shortcut : shortcuts) {
             shortcut.setPadding(0, 0, 0, 0);
             shortcut.setBackground(Ui.background(0xf02b3748, Ui.dp(activity, 28)));
@@ -57,11 +70,9 @@ final class FloatingTools extends FrameLayout {
             }
             panel.addView(shortcut, new FrameLayout.LayoutParams(Ui.dp(activity, 56), Ui.dp(activity, 56), Gravity.CENTER));
         }
-        panel.setBackground(Ui.background(0xe010151f, Ui.dp(activity, 160)));
-        panel.setClipToOutline(true);
-        panel.setVisibility(GONE);
-        addView(panel);
-        ball = Ui.button(activity, "≡", this::toggle);
+        requestLayout();
+    }
+    private void styleBall(Activity activity){
         ball.setTextSize(22);
         ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         ball.setTextColor(Color.WHITE);
@@ -72,7 +83,7 @@ final class FloatingTools extends FrameLayout {
         ball.setBackgroundTintList(null);
         ball.setStateListAnimator(null);
         ball.setAlpha(0.58f);
-        ball.setContentDescription("展开工具栏，可拖动位置");
+        ball.setContentDescription("展开工具球，可拖动，长按自定义");
         ball.setOnTouchListener(this::touchBall);
         addView(ball);
     }
@@ -89,7 +100,7 @@ final class FloatingTools extends FrameLayout {
         ball.setText(show ? "×" : "≡");
         ball.setAlpha(show ? 0.92f : 0.58f);
         ball.setBackground(Ui.background(0xf0232c3a, Ui.dp((Activity)getContext(), 34)));
-        ball.setContentDescription(show ? "收起工具栏，可拖动位置" : "展开工具栏，可拖动位置");
+        ball.setContentDescription((show?"收起":"展开")+"工具球，可拖动，长按自定义");
         if (show) {
             panel.setAlpha(0);
             panel.setScaleX(0.88f);
@@ -100,6 +111,7 @@ final class FloatingTools extends FrameLayout {
     }
 
     void cancelInteraction() {
+        removeCallbacks(holdBall);
         pointer = -1;
         dragging = false;
         ball.setPressed(false);
@@ -114,6 +126,7 @@ final class FloatingTools extends FrameLayout {
             downRawX = event.getRawX(); downRawY = event.getRawY();
             downX = ball.getTranslationX(); downY = ball.getTranslationY();
             dragging = false;
+            longPressed=false;postDelayed(holdBall,ViewConfiguration.getLongPressTimeout());
             ball.setPressed(true);
         } else if (action == MotionEvent.ACTION_CANCEL ||
                 (action == MotionEvent.ACTION_POINTER_UP && event.getPointerId(event.getActionIndex()) == pointer)) {
@@ -124,6 +137,7 @@ final class FloatingTools extends FrameLayout {
             float dx = event.getX(index) + event.getRawX() - event.getX() - downRawX;
             float dy = event.getY(index) + event.getRawY() - event.getY() - downRawY;
             if (!dragging && dx * dx + dy * dy > slop * slop) {
+                removeCallbacks(holdBall);
                 dragging = true;
                 collapse();
             }
@@ -133,6 +147,7 @@ final class FloatingTools extends FrameLayout {
                 ball.setTranslationX(x); ball.setTranslationY(y);
             }
             if (action == MotionEvent.ACTION_UP) {
+                removeCallbacks(holdBall);
                 pointer = -1;
                 ball.setPressed(false);
                 if (dragging) {
@@ -141,7 +156,7 @@ final class FloatingTools extends FrameLayout {
                     preferences.edit().putBoolean(positionKey + ".left", leftEdge).putFloat(positionKey + ".y", vertical).apply();
                     dragging = false;
                     requestLayout();
-                } else view.performClick();
+                } else if(!longPressed) view.performClick();
             }
         }
         return true;

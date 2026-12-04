@@ -37,8 +37,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private FrameLayout screen;
     private ScrollView controls;
     private LinearLayout mouseDock;
+    private LinearLayout portraitDock;
+    private Button foldDock;
+    private boolean dockHidden;
     private FloatingTools floatingTools;
-    private final Map<Button, Integer> toolKeys = new HashMap<>();
+    private final List<Button> toolKeys = new ArrayList<>();
     private MousePad mousePad;
     private SwipeKeys swipeKeys;
     private final Runnable holdSwipe = () -> { if (touchKeysAllowed()) swipeKeys.hold(SystemClock.uptimeMillis()); };
@@ -51,7 +54,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private int automaticInput, pendingInput = -1, touchPointers;
     private boolean mouseSuggested;
     private Button inputSwitch;
-    private final Set<View> touchedKeys = new HashSet<>();
+    private final Map<View,Integer> touchedKeys = new HashMap<>();
     private InputPresets.Preset inputPreset, suggestedPreset;
     private boolean keypadDirections;
     private int gestureButtons, mouseSpeed;
@@ -223,20 +226,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         keyboard = Ui.column(this); controls.addView(keyboard);
         controls.setBackground(Ui.background(0xe010151f, Ui.dp(this, 12)));
         controls.setVisibility(View.GONE); root.addView(controls);
-        List<View> shortcuts = new ArrayList<>();
-        Button enter = key("Enter", 13, false); toolKeys.put(enter, 13); shortcuts.add(enter);
-        Button escape = key("Esc", 27, false); toolKeys.put(escape, 27); shortcuts.add(escape);
-        Button space = key("空格", 32, false); toolKeys.put(space, 32); shortcuts.add(space);
-        Button quickSave = Ui.button(this, "快存", () -> stateTask(StateSlots.QUICK, false));
-        quickSave.setContentDescription("快速存档，覆盖独立快速槽"); shortcuts.add(quickSave);
-        Button quickLoad = Ui.button(this, "快读", () -> stateTask(StateSlots.QUICK, true));
-        quickLoad.setContentDescription("快速读档，读取独立快速槽"); shortcuts.add(quickLoad);
-        shortcuts.add(Ui.button(this, "键盘", () -> { floatingTools.collapse(); toggleKeyboard(); }));
-        inputSwitch = Ui.button(this, "按键", () -> requestInputMode(mouseEnabled ? INPUT_KEYS : INPUT_MOUSE));
-        inputSwitch.setTextSize(12);
-        inputSwitch.setOnLongClickListener(view -> { inputSettings(); return true; });
-        shortcuts.add(inputSwitch);
-        shortcuts.add(Ui.button(this, "菜单", () -> { floatingTools.collapse(); menu(); }));
         mouseDock = Ui.row(this);
         for (int mask : new int[]{1, 2}) {
             boolean[] touchClick = {false};
@@ -257,7 +246,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             mouseKeys.add(button); mouseDock.addView(button, new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 38)));
         }
         mouseDock.setAlpha(0.86f); mouseDock.setVisibility(mouseEnabled ? View.VISIBLE : View.GONE); root.addView(mouseDock);
-        floatingTools = new FloatingTools(this, shortcuts, this::releaseToolKeys);
+        buildPortraitDock(root);
+        floatingTools = new FloatingTools(this,this::releaseToolKeys,this::toolOptions);
+        rebuildTools();
         root.addView(floatingTools, new FrameLayout.LayoutParams(-1, -1));
         layoutPlayer();
         buildKeyboard();
@@ -309,15 +300,87 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (receiver != null) receiver.send(error == null ? RESULT_OK : RESULT_CANCELED, result);
         if (error != null) dialog().setTitle("启动未完成").setMessage(error).setPositiveButton("返回游戏库", (a, b) -> stop()).setCancelable(false).show();
         applyPause();
+        if(error==null && !getSharedPreferences("player",MODE_PRIVATE).getBoolean("touchHint."+mouseEnabled,false)){
+            getSharedPreferences("player",MODE_PRIVATE).edit().putBoolean("touchHint."+mouseEnabled,true).apply();
+            Toast.makeText(this,(mouseEnabled?"滑动移动鼠标 · 轻触左击":"滑动输入方向 · 轻触 "+(tapKey==13?"Enter":"空格"))+"\n长按工具球可自定义按键",Toast.LENGTH_LONG).show();
+        }
     }
     private boolean mouseAllowed() { return mouseEnabled && nativeStarted && resumed && !closing && !appliedPause && !stateBusy; }
     private boolean touchKeysAllowed() { return !mouseEnabled && nativeStarted && resumed && !closing && !appliedPause && !stateBusy; }
     private void releaseToolKeys() {
-        for (Map.Entry<Button, Integer> entry : toolKeys.entrySet()) {
-            if (touchedKeys.remove(entry.getKey()) && nativeStarted) Native.key(entry.getValue(), false);
-            entry.getKey().setPressed(false);
-        }
+        for(Button button:toolKeys)releaseTouch(button);
         applyPendingInput(); refreshInputButton();
+    }
+    private void releaseTouch(View view){
+        Integer code=touchedKeys.remove(view);
+        if(code!=null && nativeStarted && !touchedKeys.containsValue(code))Native.key(code,false);
+        view.setPressed(false);
+    }
+    private void rebuildTools(){
+        releaseToolKeys();toolKeys.clear();inputSwitch=null;
+        List<View> shortcuts=new ArrayList<>();
+        java.io.File game=new java.io.File(getIntent().getStringExtra("directory"));
+        for(String id:ToolRing.layout(this,game)){
+            ToolRing.Binding b=ToolRing.binding(id);
+            if(id.equals("empty")){
+                View empty=new View(this);empty.setVisibility(View.INVISIBLE);shortcuts.add(empty);
+            }else if(b.key>=0){
+                Button button=key(b.label,b.key,false);button.setEnabled(b.supports(platform));toolKeys.add(button);shortcuts.add(button);
+            }else if(id.equals("input")){
+                inputSwitch=Ui.button(this,"按键",()->requestInputMode(mouseEnabled?INPUT_KEYS:INPUT_MOUSE));
+                inputSwitch.setOnLongClickListener(v->{inputSettings();return true;});shortcuts.add(inputSwitch);
+            }else shortcuts.add(Ui.button(this,b.label,()->{
+                floatingTools.collapse();
+                switch(id){
+                    case "menu":menu();break;
+                    case "keyboard":toggleKeyboard();break;
+                    case "save":stateTask(StateSlots.QUICK,false);break;
+                    case "load":stateTask(StateSlots.QUICK,true);break;
+                    case "states":states();break;
+                    case "disks":disks();break;
+                    case "driveA":chooseDisk(0);break;
+                    case "driveB":chooseDisk(1);break;
+                    case "pause":userPaused=!userPaused;if(!userPaused&&!focusGranted)requestFocus();applyPause();break;
+                }
+            }));
+        }
+        floatingTools.shortcuts(shortcuts);refreshInputButton();
+    }
+    private void toolOptions(){
+        dialog().setTitle("工具球").setItems(new String[]{"自定义本游戏布局","编辑全局布局","打开游戏菜单"},(d,index)->{
+            if(index==2)menu();else ToolRing.edit(this,index==0?new java.io.File(getIntent().getStringExtra("directory")):null,
+                    platform,this::dialog,this::rebuildTools);
+        }).setNegativeButton("关闭",null).show();
+    }
+    private void buildPortraitDock(FrameLayout root){
+        portraitDock=Ui.row(this);portraitDock.setGravity(Gravity.CENTER);
+        dockHidden=getSharedPreferences("player",MODE_PRIVATE).getBoolean("portraitKeysHidden",false);
+        for(int code:new int[]{13,32}){
+            Button button=key(code==13?"Enter":"空格",code,false);
+            portraitDock.addView(button,new LinearLayout.LayoutParams(Ui.dp(this,72),Ui.dp(this,44)));
+        }
+        foldDock=Ui.button(this,dockHidden?"快捷键":"收起",()->{
+            dockHidden=!dockHidden;getSharedPreferences("player",MODE_PRIVATE).edit().putBoolean("portraitKeysHidden",dockHidden).apply();
+            positionPortraitDock();
+        });
+        portraitDock.addView(foldDock,new LinearLayout.LayoutParams(Ui.dp(this,72),Ui.dp(this,44)));
+        root.addView(portraitDock,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionPortraitDock());
+        surface.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionPortraitDock());
+    }
+    private void positionPortraitDock(){
+        int gap=screen.getHeight()-surface.getBottom(),height=Ui.dp(this,44);
+        boolean show=screen.getHeight()>screen.getWidth() && gap>=height+Ui.dp(this,16) &&
+                controls.getVisibility()!=View.VISIBLE && (floatingTools==null||!floatingTools.isExpanded());
+        if(!show && portraitDock.getVisibility()==View.VISIBLE){
+            for(int i=0;i<2;i++)releaseTouch(portraitDock.getChildAt(i));
+        }
+        portraitDock.setVisibility(show?View.VISIBLE:View.GONE);
+        if(!show)return;
+        portraitDock.setTranslationY(-(gap-height)*.5f);
+        for(int i=0;i<2;i++)portraitDock.getChildAt(i).setVisibility(dockHidden?View.GONE:View.VISIBLE);
+        String label=dockHidden?"快捷键":"收起";
+        if(!android.text.TextUtils.equals(foldDock.getText(),label))foldDock.setText(label);
     }
     private void updateInputMode() {
         if (!nativeStarted || closing) return;
@@ -449,29 +512,36 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 Native.key(code, selected);
             });
         } else {
-            boolean shortDirection = getIntent().getBooleanExtra("shortDirections", false) && code >= 273 && code <= 276;
+            boolean[] touchClick={false};
+            boolean shortDirection = getIntent().getBooleanExtra("shortDirections", false) &&
+                    ((code>=273 && code<=276)||code==258||code==260||code==262||code==264);
             Runnable holdDirection = () -> {
-                if (touchedKeys.contains(button) && !appliedPause && !closing) Native.key(code, true);
+                if (touchedKeys.containsKey(button) && !appliedPause && !closing) Native.key(code, true);
             };
             button.setOnTouchListener((view, event) -> {
                 if (closing) return true;
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
-                    touchedKeys.add(view); Native.key(code, true); view.setPressed(true);
-                    if (shortDirection) {
+                    if(!nativeStarted||appliedPause||stateBusy)return true;
+                    boolean first=!touchedKeys.containsValue(code);
+                    touchedKeys.put(view,code);if(first)Native.key(code,true);view.setPressed(true);
+                    if (shortDirection && first) {
                         Native.key(code, false);
                         handler.removeCallbacks(holdDirection);
                         handler.postDelayed(holdDirection, SwipeKeys.HOLD_DELAY_MS);
                     }
                 }
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if(!touchedKeys.containsKey(view)){view.setPressed(false);return true;}
                     if (shortDirection) handler.removeCallbacks(holdDirection);
-                    touchedKeys.remove(view);
-                    Native.key(code, false); view.setPressed(false);
-                    if (action == MotionEvent.ACTION_UP) view.performClick();
+                    releaseTouch(view);
+                    if (action == MotionEvent.ACTION_UP) {touchClick[0]=true;view.performClick();touchClick[0]=false;}
                     applyPendingInput(); refreshInputButton();
                 }
                 return true;
+            });
+            button.setOnClickListener(v->{
+                if(!touchClick[0] && nativeStarted && !closing && !appliedPause && !stateBusy){Native.key(code,true);Native.key(code,false);}
             });
         }
         return button;
@@ -549,7 +619,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     private void menu() {
         long elapsed = playTime.elapsed(SystemClock.elapsedRealtime());
-        dialog().setTitle(gameName + "\n本次 " + PlayTime.format(elapsed) + " · 累计 " + PlayTime.format(previousPlayTime + elapsed)).setItems(new String[]{"返回游戏", "即时存档 / 读档", "数值修改器", "更换 / 取出磁盘", userPaused || !focusGranted ? "继续运行" : "暂停", "屏幕方向", "操作方式 / 鼠标", "本游戏音源设置", "更多设置", "退出游戏"}, (dialog, index) -> {
+        dialog().setTitle(gameName + "\n本次 " + PlayTime.format(elapsed) + " · 累计 " + PlayTime.format(previousPlayTime + elapsed)).setItems(new String[]{"返回游戏", "即时存档 / 读档", "数值修改器", "更换 / 取出磁盘", userPaused || !focusGranted ? "继续运行" : "暂停", "屏幕方向", "操作方式 / 鼠标", "本游戏音源设置", "更多设置", "退出游戏","自定义工具球"}, (dialog, index) -> {
+            if(index==10)toolOptions();
             if (index == 1) states();
             if (index == 3) disks();
             if (index == 4) { userPaused = !(userPaused || !focusGranted); if (!userPaused && !focusGranted) requestFocus(); applyPause(); }
@@ -678,8 +749,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if (game == null) throw new java.io.IOException("找不到本游戏记录");
                 StateSlots slots = stateSlots();
                 slots.restore(game, platform, slot);
-                if ("ON".equals(game.machineOptions.get("midi_enabled")) && new SoundFonts(this).selected() == null)
-                    throw new java.io.IOException("此档启用了 MIDI，请先选择 SF2 音色库。");
+                if ("ON".equals(game.machineOptions.get("midi_enabled"))) new SoundFonts(this).prepareSelected();
                 slots.save(slot == StateSlots.AUTO ? StateSlots.BEFORE_RESTART : StateSlots.AUTO);
             } catch (Exception failure) {
                 postUi(() -> {
@@ -804,6 +874,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void toggleKeyboard() {
         cancelMouse();
         controls.setVisibility(controls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        positionPortraitDock();
         mouseDock.setVisibility(mouseEnabled && controls.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
         if (controls.getVisibility() != View.VISIBLE) { touchedKeys.clear(); Native.releaseKeys(); }
         for (Button modifier : modifiers) { modifier.setSelected(false); modifier.setTextColor(Color.WHITE); }
@@ -831,14 +902,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             for (Library.Disk disk : gameDisks) if (disk.file.getAbsolutePath().equals(path)) name = disk.label(index);
             labels[drive] = (drive == 0 ? "软驱 A：" : "软驱 B：") + (path.isEmpty() ? "空" : name);
         }
-        AlertDialog.Builder picker = dialog().setTitle("更换 / 取出磁盘").setItems(labels, (choose, drive) -> {
-            boolean empty = Native.disk(drive).isEmpty();
-            String[] operations = empty ? new String[]{"装入磁盘"} : new String[]{"换入其他盘", "取出当前盘"};
-            dialog().setTitle(labels[drive]).setItems(operations, (operation, action) -> {
-                if (!empty && action == 1) mountDisk(drive, "", 0);
-                else chooseDisk(drive);
-            }).setNegativeButton("取消", null).show();
-        }).setNegativeButton("返回游戏", null);
+        AlertDialog.Builder picker = dialog().setTitle("更换 / 取出磁盘").setItems(labels, (choose, drive) -> chooseDisk(drive)).setNegativeButton("返回游戏", null);
         if (platform == 98) picker.setNeutralButton("新建存档盘", (dialog, which) -> createSaveDisk());
         picker.show();
     }
@@ -852,7 +916,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if (closing) return;
                 if (result.isEmpty()) {
                     sessionRevision++;
-                    Toast.makeText(this, path.isEmpty() ? "磁盘已取出" : "磁盘已装入", Toast.LENGTH_SHORT).show();
+                    String name=mediaNames.getOrDefault(path,new java.io.File(path).getName());
+                    for(Library.Disk disk:gameDisks)if(disk.file.getAbsolutePath().equals(path)){name=disk.label(index);break;}
+                    Toast.makeText(this,(drive==0?"软驱 A":"软驱 B")+(path.isEmpty()?" 已退盘":" 已装入 "+name),Toast.LENGTH_SHORT).show();
                 }
                 else {
                     String detail;
@@ -916,12 +982,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             for (int index = 0; index < disk.titles.size(); index++)
                 if ((!disk.file.getAbsolutePath().equals(otherPath) || index != otherIndex)
                         && (!disk.file.getAbsolutePath().equals(currentPath) || index != currentIndex)) available.add(new GameLibrary.Media(disk, index));
-        if (available.isEmpty()) { Toast.makeText(this, "没有可换入的其他软盘", Toast.LENGTH_LONG).show(); return; }
+        if (available.isEmpty() && currentPath.isEmpty()) { Toast.makeText(this, "没有可换入的其他软盘", Toast.LENGTH_LONG).show(); return; }
         String[] names = available.stream().map(GameLibrary.Media::label).toArray(String[]::new);
-        dialog().setTitle("选择换入的磁盘").setItems(names, (dialog, item) -> {
+        AlertDialog.Builder chooser=dialog().setTitle((drive==0?"软驱 A":"软驱 B")+" · 选择换入的磁盘").setItems(names, (dialog, item) -> {
             GameLibrary.Media selected = available.get(item);
             mountDisk(drive, selected.disk.file.getAbsolutePath(), selected.index);
-        }).setNegativeButton("取消", null).show();
+        }).setNegativeButton("取消", null);
+        if(!currentPath.isEmpty())chooser.setNeutralButton("取出当前盘",(d,w)->mountDisk(drive,"",0));
+        chooser.show();
     }
     private void confirmExit() {
         dialog().setTitle("退出游戏？")

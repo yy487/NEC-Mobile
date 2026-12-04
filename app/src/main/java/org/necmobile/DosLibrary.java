@@ -145,12 +145,7 @@ final class DosLibrary {
         try {
             if (zipped) {
                 game.name = games.legacy.name(uri).replaceFirst("(?i)\\.zip$", "");
-                File archive = new File(draft.directory, "import.zip");
-                try (InputStream input = context.getContentResolver().openInputStream(uri); FileOutputStream output = new FileOutputStream(archive)) {
-                    if (input == null) throw new IOException("无法读取游戏 ZIP");
-                    Library.copy(input, output, 4L * 1024 * 1024 * 1024);
-                }
-                try (ZipFile zip = new ZipFile(archive, OEM)) {
+                try (ZipFile zip = GameImport.openArchive(context,uri,4L<<30)) {
                     if (zip.size() > 2048) throw new IOException("ZIP 文件项目过多");
                     List<? extends ZipEntry> entries = Collections.list(zip.entries());
                     String first = entries.isEmpty() ? "" : entries.get(0).getName().replace('\\', '/');
@@ -170,7 +165,6 @@ final class DosLibrary {
                         try (InputStream input = zip.getInputStream(entry)) { addFile(draft, path, input); }
                     }
                 }
-                archive.delete();
             } else {
                 String rootId = DocumentsContract.getTreeDocumentId(uri);
                 game.name = games.legacy.name(DocumentsContract.buildDocumentUriUsingTree(uri, rootId));

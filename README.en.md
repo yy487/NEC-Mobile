@@ -6,10 +6,10 @@
 
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-**v1.1.0 stable release**, for **ARM64 devices running Android 8.0 or later**.
+**v1.2 stable release**, for **ARM64 devices running Android 8.0 or later**.
 
-- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-builtin-bios-arm64.apk)
-- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
+- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-builtin-bios-arm64.apk)
+- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -50,7 +50,7 @@ Menu labels below match the app's Chinese interface.
 
 1. Install the APK and use the top **PC-88 / PC-98** selector. The app remembers the last platform.
 2. The app prepares default boot firmware and fonts. The bundled-BIOS APK also prepares N88-BASIC. Import game-specific firmware through **设置 → 系统 ROM / 字库**, or include it in the game's folder or ZIP.
-3. Use **添加游戏 → 选择镜像** to select a game's disks together. Accept the suggested name or enter your own. You can also import a folder, ZIP, or PC-98 DOS directory.
+3. In **添加游戏**, use **选文件** for disk images or ZIPs and **选文件夹** for a game directory. Select a game's loose disks together. Enable **导入前修改游戏名** before picking a source to enter your own title.
 4. Use the list's play button to start, then choose resume or restart when a session exists. Tap a title or its menu to manage the game. Edit **启动环境与盘位** for PC-98, or **默认盘位** for PC-88. Floppy A, floppy B, and the hard disk have independent slots and a selectable boot device.
 
 The app stores game progress in imported disk copies. The recent-game card offers resume or startup.
@@ -64,6 +64,10 @@ The app stores game progress in imported disk copies. The recent-game card offer
 **游戏管理** provides renaming, machine and sound settings, disk export, and removal. For a cover, use a PNG, JPEG, or WebP image named `cover`, `folder`, `front`, or `title`. You can also capture the current game screen through **菜单 → 更多设置 → 将当前画面设为封面**.
 
 ## Controls
+
+Under **设置 → 外观**, switch between the classic list and a computer desktop, or assign keys and actions to the eight positions of the tool ball. Hold the ball during play to set a game-specific layout. Double-click a desktop shortcut to start or resume a game. The offline hardware exhibit lets you rotate a PC-9801VM2 or PC-8801mkIISR Model 30 and operate its drives, power switch, and keyboard.
+
+In **存储清理**, select individual files or save slots to clean or compress. The open window updates the list and shows how much space was freed.
 
 Tap the translucent floating button to expand or collapse the shortcuts. Drag it to either edge. Portrait and landscape positions are saved separately. The radial panel provides Esc, Enter, Space, quick save, quick load, keyboard, input mode, and menu. Back closes the expanded panel.
 
@@ -87,7 +91,7 @@ The game pauses when the app moves to the background or loses audio focus. It re
 ## Changing disks during play
 
 1. When the game requests another disk, open **菜单 → 更换 / 取出磁盘**.
-2. Select floppy drive A or B as requested by the game, then choose **换入其他盘**.
+2. Select floppy drive A or B as requested by the game, or use a tool-ball shortcut assigned to that drive.
 3. Select the requested disk, return to the game, and follow its prompt.
 
 The list contains floppy disks imported for that game. For a D88 file containing several disks, choose by internal disk title or number. Use **装入磁盘** for an empty drive and **取出当前盘** to eject a disk. Disk changes take effect in the current session. Hard-disk images are selected through the boot configuration.
@@ -135,15 +139,15 @@ If Japanese disk names were decoded as GBK during extraction, **游戏管理 →
 
 ### MIDI
 
-1. Import and select an SF2 soundfont through **设置 → MIDI 音色库** on the home screen. Each file can be up to 64 MB.
+1. The app includes TimGM6mb and prepares it the first time a game uses MIDI. To use different instruments, import your own SF2 under **设置 → MIDI 音色库** (up to 64 MB per file).
 2. Enable MIDI in that game's **音源设置**.
 3. Start the game and select MIDI music in its own settings.
 
-TinySoundFont synthesizes General MIDI music using the selected SF2. PC-98 uses MPU-98 at E0D0/E0D2 with IRQ 6 by default. PC-88 uses the C2/C3 serial interface. Supply your own game images and SF2 soundfonts.
+TinySoundFont synthesizes General MIDI music using the selected SF2. PC-98 uses MPU-98 at E0D0/E0D2 with IRQ 6 by default. PC-88 uses the C2/C3 serial interface. The bundled soundfont provides 128 General MIDI instruments and eight drum kits.
 
 ## PC-98 DOS folders
 
-Select **添加游戏 → DOS 游戏目录 / DOS 游戏 ZIP** in the PC-98 library. The default template uses FreeDOS(98). Confirm the BAT/EXE/COM entry and create the disk. The working directory, drive letter, initialization commands, and alternative templates are available in advanced startup settings.
+In the PC-98 library, use **添加游戏 → 选文件夹** for a DOS directory or **选文件** for a DOS ZIP. If the source also contains disk images, select **建立 DOS 游戏硬盘**. The default template uses FreeDOS(98). Confirm the BAT/EXE/COM entry and create the disk. The working directory, drive letter, initialization commands, and alternative templates are available in advanced startup settings.
 
 Each game gets a private writable HDI. Names must follow DOS 8.3 rules in code page 932. Incompatible names, collisions, or insufficient space stop the import. PC-98 FAT12/FAT16 templates support IO.SYS, MSDOS.SYS and COMMAND.COM, or the FreeDOS KERNEL.SYS and COMMAND.COM pair. Export the game HDI through disk management to back up its in-game saves.
 
@@ -170,7 +174,7 @@ The APK includes the emulator cores and runtime libraries. Phones require Androi
 | PC-98 compatible BIOS, standard font, and default sound BIOS | Supplied by the core and APK for the default configuration |
 | Original PC-98 system BIOS and N88-BASIC | Included and prepared automatically in this release's `builtin-bios` APK; choose a fresh restart after upgrading to use the new ROM |
 | DOS system | Bundled FreeDOS(98), with support for importing alternative PC-98 HDI templates |
-| SF2 soundfont | Imported by the player when enabling MIDI |
+| MIDI soundfont | TimGM6mb is included and used automatically. Custom SF2 files are optional |
 | Fonts for translations or custom character mappings | Supplied with the game; standard fonts are bundled |
 | Other sound BIOS, PC-88 dictionary, or expansion ROMs | Needed only by software or configurations that use them |
 | OPNA rhythm samples, `2608_*.WAV` | The APK bundles all six samples and supports lowercase imported names and RYM/RIM aliases |

@@ -54,10 +54,6 @@ final class MachineSettings {
         String[] labels=option.names.clone();
         if (option.key.equals("np2kai_SNDboard")) for (int i=0;i<labels.length;i++) if (labels[i].equals("None")) labels[i]="关闭声卡（BEEP 单独设置）";
         dialogs.get().setTitle(option.label+" · 下次启动生效").setSingleChoiceItems(labels,selected,(picker,index)-> {
-            if (option.key.equals("midi_enabled") && option.values[index].equals("ON") && new SoundFonts(activity).selected()==null) {
-                picker.dismiss(); dialogs.get().setTitle("先导入 MIDI 音色库").setMessage("请返回游戏库，从“设置 → MIDI 音色库”导入 SF2 文件，再启用本游戏的 MIDI。游戏本身也需支持并选择 MIDI 音乐。")
-                        .setPositiveButton("知道了",null).show(); return;
-            }
             game.machineOptions.put(option.key,option.values[index]); picker.dismiss(); save.accept(game);
         }).setNegativeButton("取消",null).show();
     }

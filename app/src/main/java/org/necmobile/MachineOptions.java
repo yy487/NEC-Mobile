@@ -106,7 +106,7 @@ final class MachineOptions {
         items.add(choice(DISPLAY,"display_orientation","屏幕方向","AUTO",new String[]{"AUTO","LANDSCAPE","PORTRAIT"},"自动旋转","横屏","竖屏"));
         items.add(new Option(HOST,"host_speed","模拟运行速度（%）","100","50","100","150","200"));
         items.add(choice(HOST,"host_fullspeed","全速运行","OFF",new String[]{"OFF","ON"},"关闭","启用 · 全速时静音"));
-        items.add(choice(SOUND,"midi_enabled",platform==98 ? "MIDI（MPU-98）" : "MIDI（C2/C3 串行接口）","OFF",new String[]{"OFF","ON"},"关闭","SF2 本机合成"));
+        items.add(choice(SOUND,"midi_enabled",platform==98 ? "MIDI（MPU-98）" : "MIDI（C2/C3 串行接口）","OFF",new String[]{"OFF","ON"},"关闭","开启 · 使用所选音色"));
         items.add(range("midi_volume","MIDI 音量",80,0,100));
         items.add(range("output_volume","总输出音量",100,0,100));
         return items;

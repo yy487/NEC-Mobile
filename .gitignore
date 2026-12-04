@@ -19,6 +19,7 @@ __pycache__/
 !/app/src/main/assets/firmware/**/*.rom
 !/app/src/main/assets/firmware/**/*.fnt
 *.sf2
+!/app/src/main/assets/midi/TimGM6mb.sf2
 *.sf3
 *.dls
 *.d88

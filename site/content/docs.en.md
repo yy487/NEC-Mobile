@@ -10,15 +10,19 @@ Select PC-98 or PC-88 at the top, then tap **添加游戏**.
 
 The first-launch guide covers importing, changing disks, controls, and saving. Reopen it under **设置 → 新手引导**.
 
-- **Disk images.** Select the disks together, then accept the suggested name or enter your own. Folder and ZIP imports use the source name by default.
+- **Files and folders.** Use **选文件** for disk images or ZIPs and **选文件夹** for a complete game directory. Select a game's loose disks together. Enable **导入前修改游戏名** before choosing the source to enter a different title.
 - **Folder or ZIP:** import a complete game package, including companion fonts.
 - **PC-98 DOS folder:** import the complete BAT / EXE / COM game directory, confirm its entry, and create a private writable HDI using FreeDOS(98). Advanced settings contain the working directory, drive letter, and initialization commands.
 
 The app runs imported copies; in-game saves are written to those copies. Selecting only an HDI does not grant access to a neighboring font file. Import that font separately through game management.
 
+## Desktop and hardware exhibit
+
+Switch to the computer desktop under **设置 → 外观 → 主界面**. Double-click a game to start or resume it. Settings, updates, storage and game management open in desktop windows. Open **实机展厅** to rotate the two computer models and operate their drives, power switches and keyboards offline.
+
 ## Touch and keyboard controls
 
-Choose controls through **菜单 → 操作方式 / 鼠标**.
+Choose controls through **菜单 → 操作方式 / 鼠标**. Assign keys, disk swaps or individual drives to the eight tool-ball positions under **设置 → 外观 → 自定义工具球**. Hold the ball during play for a game-specific layout. The portrait Enter and Space controls can be collapsed.
 
 | Mode | Action |
 | --- | --- |
@@ -58,7 +62,7 @@ If Japanese disk names were decoded as GBK when extracted, **修复磁盘名称�
 
 Choose a game's sound board and mixer levels in game management. All six OPNA rhythm samples are bundled. Platform settings contain the phone output rate and buffer controls.
 
-For MIDI, import an SF2 through **设置 → MIDI 音色库**, enable MIDI for the game, and select MIDI music in its own settings. PC-98 defaults to MPU-98 at E0D0/E0D2, IRQ 6.
+Enable MIDI for the game and select MIDI music in its own settings. The app uses the included TimGM6mb soundfont automatically and respects an existing custom selection. To change sounds, use **设置 → MIDI 音色库**. PC-98 defaults to MPU-98 at E0D0/E0D2, IRQ 6.
 
 Disconnecting headphones pauses play. Resume from the menu, or rebuild audio manually through **更多设置 → 恢复声音输出**.
 
@@ -70,7 +74,7 @@ Integers and BCD support writes, locks, undo, and named tables. Save a state bef
 
 ## Storage and cleanup
 
-Open **存储清理** in the bottom bar and select a category and game to see file sizes and disk references. After exiting a game, use **即时存档** to recompress snapshots. The app keeps the smaller result. Preview leftovers under **可清理残留** before removing them. Original downloads use space separately.
+Open **存储清理** and select a category and game to see file sizes and disk references. Select unused disks, states or leftovers to remove, or select individual states to recompress. The open page updates the list and reports how much space was freed. Original downloads use space separately.
 
 Export important disks before removing games or uninstalling. Android's Clear storage action removes the entire app library and its states.
 

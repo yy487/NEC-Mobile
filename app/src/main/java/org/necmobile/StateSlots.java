@@ -47,6 +47,9 @@ final class StateSlots {
     }
     private Snapshot snapshot(GameLibrary.Game game, int platform, int slot) throws Exception {
         File folder = folder(slot); if (folder == null) throw new IOException("此槽没有存档");
+        return snapshot(game,platform,folder);
+    }
+    private Snapshot snapshot(GameLibrary.Game game, int platform, File folder) throws Exception {
         try (DataInputStream input = new DataInputStream(new FileInputStream(new File(folder, "host.bin")))) {
             byte[] magic = new byte[11]; input.readFully(magic);
             if (!new String(magic, StandardCharsets.US_ASCII).equals("NECSTATE024") || number(input) != platform)
@@ -104,16 +107,13 @@ final class StateSlots {
         }
         return false;
     }
-    void describeMedia(GameLibrary.Game game,int platform,Map<File,String> labels) {
-        for (int slot=AUTO;slot<=BEFORE_RESTART;slot++) try {
-            if (folder(slot)==null) continue;
-            LaunchMedia media=snapshot(game,platform,slot).media;
+    void describeMedia(GameLibrary.Game game,int platform,int slot,File folder,Map<File,String> labels) throws Exception {
+            LaunchMedia media=snapshot(game,platform,folder).media;
             Set<File> files=new HashSet<>();
             for (LaunchMedia.Ref ref:new LaunchMedia.Ref[]{media.floppyA, media.floppyB, media.hardDisk})
                 if (ref!=null) files.add(game.disk(ref.file).file.getCanonicalFile());
             String label=title(slot);
             for (File file:files) labels.computeIfPresent(file,(k,v)->v+" · "+label);
-        } catch (Exception unreadable) { /* Removal still checks every slot and reports unreadable metadata. */ }
     }
     File folder(int slot) throws IOException {
         String value;
@@ -128,15 +128,23 @@ final class StateSlots {
     String label(int slot) {
         String title = title(slot);
         try {
-            if (folder(slot)==null) return title+" · 空";
-            String[] fields=new String(pointer(slot).readFully(),StandardCharsets.UTF_8).split("\n");
-            String note = note(slot);
-            return title+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(Long.parseLong(fields[1]))) + (note.isEmpty() ? "" : "\n" + note);
+            File saved=folder(slot);
+            return saved==null?title+" · 空":inventoryLabel(slot,saved);
         } catch (Exception error) { return title+" · 无法读取"; }
+    }
+    String inventoryLabel(int slot,File folder) {
+        try {
+            String[] fields=new String(pointer(slot).readFully(),StandardCharsets.UTF_8).split("\n");
+            String note=readNote(folder);
+            return title(slot)+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(Long.parseLong(fields[1])))+(note.isEmpty()?"":"\n"+note);
+        } catch(Exception damaged){return title(slot)+" · 无法读取";}
     }
     String note(int slot) throws IOException {
         File saved = folder(slot);
         if (saved == null) return "";
+        return readNote(saved);
+    }
+    private String readNote(File saved) throws IOException {
         try { return new String(new AtomicFile(new File(saved,"note.txt")).readFully(),StandardCharsets.UTF_8); }
         catch (FileNotFoundException absent) { return ""; }
     }
@@ -224,6 +232,20 @@ final class StateSlots {
             return Math.max(0, before - AppStorage.bytes(folder));
         } catch (android.system.ErrnoException error) { throw new IOException("无法保存压缩存档", error); }
         finally { temporary.delete(); }
+    }
+    long cleanSelected(int slot, File expected, boolean compress) throws IOException {
+        if (!expected.equals(folder(slot))) throw new IOException("此存档已改变，请重新选择");
+        if (compress) return compressMachine(expected, true);
+        long before = AppStorage.bytes(expected);
+        boolean shared=false;
+        for (int other=AUTO;other<=BEFORE_RESTART;other++)
+            if (other!=slot && expected.equals(folder(other))) shared=true;
+        pointer(slot).delete();
+        if (folder(slot) != null) throw new IOException("存档槽记录未能移除");
+        if(shared) return 0;
+        clean(expected);
+        if (expected.exists()) throw new IOException("已移除槽位，剩余文件可在残留中查看");
+        return before;
     }
     long compressExisting() throws IOException {
         Set<File> folders = new LinkedHashSet<>();

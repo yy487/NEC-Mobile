@@ -29,7 +29,7 @@ libretro API header: Copyright (C) 2010-2024 The RetroArch team, MIT license.
 
 MIDI synthesis: TinySoundFont v0.9 by Bernhard Schelling, based on SFZero by Steve Folta.
 MIT license retained in TinySoundFont-MIT.txt. Upstream: https://github.com/schellingb/TinySoundFont
-No SoundFont is bundled. Users import their own SF2 resource.
+The default General MIDI soundfont is TimGM6mb. See TimGM6mb.txt for its GPLv2 notice.
 
 DOS disk import: FatFs R0.16 by ChaN, copyright (C) 2025.
 Original notice retained in FatFs.txt. Upstream: https://elm-chan.org/fsw/ff/

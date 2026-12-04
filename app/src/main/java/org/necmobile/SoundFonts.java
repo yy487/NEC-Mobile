@@ -8,20 +8,41 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class SoundFonts {
+    private static final String BUNDLED_FILE = "timgm6mb-1.3.sf2";
+    private static final String BUNDLED_ASSET = "midi/TimGM6mb.sf2";
+    private static final long BUNDLED_BYTES = 5969788;
     private final Context context;
     private final File root;
     SoundFonts(Context context) { this.context=context; root=new File(context.getFilesDir(),"midi"); root.mkdirs(); }
     File selected() {
         String name=context.getSharedPreferences("midi",0).getString("selected","");
-        if (!name.matches("[0-9a-f-]{36}\\.sf2")) return null;
-        File file=new File(root,name); return file.isFile() ? file : null;
+        if (name.matches("[0-9a-f-]{36}\\.sf2")) {
+            File file=new File(root,name); if(file.isFile())return file;
+        }
+        return new File(root,BUNDLED_FILE);
+    }
+    boolean bundled(File file) {return new File(root,BUNDLED_FILE).equals(file);}
+    File prepareSelected() throws IOException {
+        File file=selected();
+        if(!bundled(file) || (file.isFile() && file.length()==BUNDLED_BYTES))return file;
+        File pending=File.createTempFile("timgm-", ".pending",root);
+        try{
+            try(InputStream in=context.getAssets().open(BUNDLED_ASSET);FileOutputStream out=new FileOutputStream(pending)){
+                if(Library.copy(in,out,BUNDLED_BYTES)!=BUNDLED_BYTES)throw new IOException("内置 MIDI 音色库不完整");
+                out.getFD().sync();
+            }
+            android.system.Os.rename(pending.getPath(),file.getPath());
+            return file;
+        }catch(android.system.ErrnoException e){throw new IOException("无法准备内置 MIDI 音色库",e);}
+        finally{pending.delete();}
     }
     List<File> list() {
         File[] files=root.listFiles(file -> file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.sf2"));
         List<File> result=new ArrayList<>(files==null ? Collections.emptyList() : Arrays.asList(files));
-        result.sort(Comparator.comparing(this::name)); return result;
+        result.sort(Comparator.comparing(this::name)); result.add(0,new File(root,BUNDLED_FILE)); return result;
     }
     String name(File file) {
+        if(bundled(file))return "内置通用音色 · TimGM6mb";
         try {
             byte[] data=new AtomicFile(new File(root,file.getName()+".txt")).readFully();
             if (data.length<=1024) return new String(data,StandardCharsets.UTF_8);
@@ -53,10 +74,11 @@ final class SoundFonts {
         }
     }
     void remove(File file) throws IOException {
+        if(bundled(file))throw new IOException("内置通用音色随应用提供");
         if (!list().contains(file)) throw new IOException("音色库不存在");
+        boolean active=file.equals(selected());
         if (!file.delete()) throw new IOException("音色库未能删除");
         new File(root,file.getName()+".txt").delete();
-        File active=selected();
-        if (active==null) context.getSharedPreferences("midi",0).edit().remove("selected").apply();
+        if (active) context.getSharedPreferences("midi",0).edit().remove("selected").apply();
     }
 }

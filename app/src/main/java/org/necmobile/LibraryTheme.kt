@@ -24,33 +24,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-internal val LibraryBackground = Color(0xff161b19)
-internal val LibrarySurface = Color(0xff202724)
-internal val LibraryRaised = Color(0xff282f2b)
-internal val LibraryLine = Color(0xff343e38)
-internal val LibraryText = Color(0xffedf2ee)
-internal val LibraryMuted = Color(0xffa6b2a9)
-internal val LibraryAccent = Color(0xffc7ecaa)
+internal val LibraryBackground: Color @Composable get() = MaterialTheme.colorScheme.background
+internal val LibrarySurface: Color @Composable get() = MaterialTheme.colorScheme.surface
+internal val LibraryRaised: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+internal val LibraryLine: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
+internal val LibraryText: Color @Composable get() = MaterialTheme.colorScheme.onBackground
+internal val LibraryMuted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val LibraryAccent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val LocalLibraryIcons = staticCompositionLocalOf<ImageBitmap> { error("LibraryTheme is required") }
 
-@Composable internal fun LibraryTheme(content: @Composable () -> Unit) {
-    val icons = ImageBitmap.imageResource(R.drawable.ui_icons)
-    CompositionLocalProvider(LocalLibraryIcons provides icons) {
-      MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = LibraryAccent, onPrimary = Color(0xff20331a),
-            primaryContainer = Color(0xff2b392d), onPrimaryContainer = LibraryAccent,
-            secondary = LibraryAccent, secondaryContainer = Color(0xff344635), onSecondaryContainer = LibraryAccent,
-            background = LibraryBackground, onBackground = LibraryText,
-            surface = LibrarySurface, onSurface = LibraryText, surfaceVariant = LibraryRaised,
-            onSurfaceVariant = LibraryMuted, outline = LibraryLine, outlineVariant = LibraryLine,
-            surfaceContainer = Color(0xff252d27), surfaceContainerHigh = LibraryRaised,
+private val classicColors = darkColorScheme(
+            primary = Color(0xffc7ecaa), onPrimary = Color(0xff20331a),
+            primaryContainer = Color(0xff2b392d), onPrimaryContainer = Color(0xffc7ecaa),
+            secondary = Color(0xffc7ecaa), secondaryContainer = Color(0xff344635), onSecondaryContainer = Color(0xffc7ecaa),
+            background = Color(0xff161b19), onBackground = Color(0xffedf2ee),
+            surface = Color(0xff202724), onSurface = Color(0xffedf2ee), surfaceVariant = Color(0xff282f2b),
+            onSurfaceVariant = Color(0xffa6b2a9), outline = Color(0xff343e38), outlineVariant = Color(0xff343e38),
+            surfaceContainer = Color(0xff252d27), surfaceContainerHigh = Color(0xff282f2b),
             surfaceContainerLow = Color(0xff252d27), surfaceContainerLowest = Color(0xff101512),
-            surfaceContainerHighest = Color(0xff303b35), surfaceDim = LibraryBackground, surfaceBright = LibraryLine,
-            inverseSurface = Color(0xff354437), inverseOnSurface = Color(0xffeff7ed), inversePrimary = LibraryAccent,
+            surfaceContainerHighest = Color(0xff303b35), surfaceDim = Color(0xff161b19), surfaceBright = Color(0xff343e38),
+            inverseSurface = Color(0xff354437), inverseOnSurface = Color(0xffeff7ed), inversePrimary = Color(0xffc7ecaa),
             scrim = Color(0xff090d0b),
             error = Color(0xfff5b8aa)
-        ),
+        )
+private val deskColors = lightColorScheme(
+    primary=DeskBlue, onPrimary=Color.White, primaryContainer=Color(0xffdee5f2), onPrimaryContainer=DeskInk,
+    secondary=DeskBlue, secondaryContainer=Color(0xffdbe2ed), onSecondaryContainer=DeskInk,
+    background=DeskPage, onBackground=DeskInk, surface=DeskPaper, onSurface=DeskInk,
+    surfaceVariant=Color(0xffe7e6d9), onSurfaceVariant=Color(0xff535968),
+    outline=Color(0xff858996), outlineVariant=Color(0xffc4c2b5),
+    surfaceContainerLow=DeskPage,surfaceContainer=DeskPaper,surfaceContainerHigh=Color(0xffeae8da),
+    surfaceContainerHighest=Color(0xffe0dfd1),surfaceTint=DeskBlue)
+
+@Composable internal fun LibraryTheme(desktop:Boolean=false,content: @Composable () -> Unit) {
+    val icons=ImageBitmap.imageResource(R.drawable.ui_icons)
+    val colors=if(desktop)deskColors else classicColors
+    CompositionLocalProvider(LocalLibraryIcons provides icons, LocalContentColor provides colors.onSurface) {
+      MaterialTheme(
+        colorScheme=colors,
         shapes = Shapes(
             extraSmall = RoundedCornerShape(9.dp), small = RoundedCornerShape(12.dp),
             medium = RoundedCornerShape(15.dp), large = RoundedCornerShape(17.dp), extraLarge = RoundedCornerShape(22.dp)
