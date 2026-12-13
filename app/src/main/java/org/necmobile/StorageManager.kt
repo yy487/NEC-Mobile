@@ -57,7 +57,7 @@ private val bands=listOf(Color(0xffc79068),Color(0xff81a784),Color(0xff719ab0),C
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(18.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
             item {
                 if(section.isNotEmpty()) TextButton(onClick={back()}){Text("‹ "+if(owner.isEmpty()) "存储清理" else section)}
-                if(!inWindow || section.isNotEmpty()) Text(if(owner.isNotEmpty())ownerName else section.ifEmpty{"存储清理"},style=MaterialTheme.typography.titleLarge)
+                if(section.isNotEmpty()) Text(ownerName.ifEmpty{section},style=MaterialTheme.typography.titleLarge)
                 if(section.isNotEmpty()) Text("当前占用  "+size(visible.sumOf{it.bytes}),color=LibraryMuted,style=MaterialTheme.typography.bodySmall)
             }
             if(usage==null){

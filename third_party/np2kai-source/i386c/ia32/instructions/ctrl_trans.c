@@ -31,6 +31,8 @@
 #include "ctrl_trans.h"
 #if defined(__LIBRETRO__)
 #include <font/font.h>
+extern void necmobile_dos_enter(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
+extern void necmobile_dos_return(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 #endif
 
 #if defined(ENABLE_TRAP)
@@ -1330,6 +1332,9 @@ IRET(void)
 		CPU_EIP = new_ip;
 
 		set_eflags(new_flags, mask);
+#if defined(__LIBRETRO__)
+		necmobile_dos_return(CPU_CS,CPU_EIP,CPU_SS,CPU_SP,new_flags,CPU_AX);
+#endif
 		CPU_CLEAR_PREV_ESP();
 	} else {
 		/* Protected mode */
@@ -1394,6 +1399,10 @@ INT_Ib(void)
 	CPU_WORKCLOCK(37);
 	if (!CPU_STAT_PM || !CPU_STAT_VM86 || (CPU_STAT_IOPL == CPU_IOPL3)) {
 		GET_MODRM_PCBYTE(vect);
+#if defined(__LIBRETRO__)
+		if(vect==0x21 && !CPU_STAT_PM)
+			necmobile_dos_enter(CPU_AH,CPU_DS,CPU_AH==0x6c ? CPU_SI : CPU_DX,CPU_CS,CPU_EIP,CPU_SS,CPU_SP);
+#endif
 #if defined(ENABLE_TRAP)
 		softinttrap(CPU_CS, CPU_EIP - 2, vect);
 #endif

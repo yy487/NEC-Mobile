@@ -17,13 +17,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -163,11 +163,14 @@ internal class LibraryUi(private val activity: MainActivity) {
                 launchGame != null -> launchGame = null
                 settingsGame != null -> settingsGame = null
                 managementGame != null -> managementGame = null
-                else -> page = "library"
+                else -> page = if(desktop) "library" else LibraryPage.from(page).parent ?: "library"
             }
         }
         val settings = settingsGame
         val managed = managementGame
+        // Retain the active detail tab while a machine editor covers it.
+        // Closing the game releases the draft and its scroll positions.
+        val detailState=key(managed?.id){androidx.compose.runtime.saveable.rememberSaveableStateHolder()}
         Box(Modifier.fillMaxSize().background(Color(0xff0c100f)), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.fillMaxHeight().widthIn(max = if(exhibit || desktop) 1400.dp else 600.dp).fillMaxWidth().background(LibraryBackground)) {
                 when {
@@ -184,7 +187,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                         val panelKey=when{settings!=null->"machine/"+settings.id;managed!=null->"game/"+managed.id;else->page}
                         ComputerDesktop(platform,activity.gameEntries(),{next->
                             if(next!=platform){settingsGame=null;managementGame=null;activity.selectPlatform(next)}
-                        },activity::addGame,activity::playFromDesktop,activity::hasSession,::openManagement,{exhibit=true},trackpad,{
+                        },activity::addGame,activity::playOrContinue,activity::hasSession,::openManagement,{exhibit=true},trackpad,{
                             trackpad=!trackpad;preferences.edit().putBoolean("desktop-trackpad",trackpad).apply()
                         },page,panelKey,title,busy,panelState,closeWindow={
                             when{settingsGame!=null->settingsGame=null;managementGame!=null->managementGame=null;else->page="library"}
@@ -199,7 +202,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                         }
                     }
                     settings != null -> Settings(settings, platform)
-                    managed != null -> Management(managed, platform)
+                    managed != null -> detailState.SaveableStateProvider("detail"){Management(managed, platform)}
                     else -> Home(platform, if (platform == 88) search88 else search98,
                         { if (platform == 88) search88 = it else search98 = it },
                         if (platform == 88) filter88 else filter98,
@@ -241,7 +244,7 @@ internal class LibraryUi(private val activity: MainActivity) {
             val steps=listOf("选择平台与游戏" to "先切到 PC-98 或 PC-88，再点添加游戏。同款游戏的多张软盘放在一条记录中。文件夹默认使用文件夹名，也可以手动命名。",
                 "选择启动盘与换盘" to "软驱 A 通常放启动盘，B 可放第二张。游戏要求换盘时，打开工具球的换盘菜单并选择指定软驱。DOS 游戏目录可在 PC-98 库建立专用硬盘。",
                 "操作与资源" to "滑动可输入方向，轻触确认；鼠标模式下滑动移动光标。工具球可打开键盘。游戏管理中可选择字体、声卡和 SF2 音色库。",
-                "保存、清理与更新" to "退出或切后台保存自动会话。手动档和快速档独立，存档面板可写备注。游戏内保存写入磁盘，可在游戏管理中导出。底栏可查看存储明细及新版本。")
+                "保存、清理与更新" to "退出或切后台保存自动会话。进度页可浏览游戏存档，游戏内保存写入磁盘。管理页可以补盘、恢复备份或清理存储，版本记录在设置中。")
             Sheet("新手引导 · "+(guideStep+1)+"/"+steps.size,{guideStep=-1}) {
                 Text(steps[guideStep].first,style=MaterialTheme.typography.titleMedium);Text(steps[guideStep].second)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -263,7 +266,7 @@ internal class LibraryUi(private val activity: MainActivity) {
             else Box(Modifier.size(36.dp).background(LibraryAccent, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                 LibraryIcon(LibrarySymbol.Monitor, Modifier.size(23.dp), Color(0xff20331a))
             }
-            Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
             action()
         }
     }
@@ -287,35 +290,94 @@ internal class LibraryUi(private val activity: MainActivity) {
         }
     }
     @Composable private fun Home(platform: Int, query: String, queryChanged: (String) -> Unit, filter: Int, filterChanged: (Int) -> Unit, list: LazyListState,panelState:androidx.compose.runtime.saveable.SaveableStateHolder) {
+        val screen=LibraryPage.from(page)
+        val pending=activity.gameEntries().filter { platform==98 && !it.startupReady }
+        val back: (() -> Unit)? = screen.parent?.let { parent -> { page=parent } }
         Scaffold(modifier = Modifier.imePadding(), containerColor = LibraryBackground, contentWindowInsets = WindowInsets(0, 0, 0, 0), topBar = {
-            Header(action = {
+            Header(if(screen==LibraryPage.Games)"NEC Mobile" else screen.title, back, action = {
                 if (page == "library") FilledTonalButton(shape = RoundedCornerShape(12.dp), onClick = { activity.addGame() }, enabled = !activity.isWorking(), contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 48.dp)) {
                     LibraryIcon(LibrarySymbol.Plus, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("添加游戏")
                 }
             })
         }, bottomBar = {
-            Column(Modifier.background(Color(0xff1c231f)).navigationBarsPadding()) {
-                HorizontalDivider(color = LibraryLine)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    for ((tab, title, symbol) in listOf(Triple("library", "游戏库", LibrarySymbol.Library), Triple("updates", if(updateStatus.startsWith("可更新")) "有新版本" else "最近更新", LibrarySymbol.Book), Triple("storage", "存储清理", LibrarySymbol.Folder), Triple("settings", "设置", LibrarySymbol.Settings))) {
-                        val selected = page == tab
-                        Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(RoundedCornerShape(10.dp))
-                            .selectable(selected, enabled = !activity.isWorking(), role = Role.Tab, onClick = { page = tab }),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Box(Modifier.size(59.dp, 27.dp).background(if (selected) Color(0xff344635) else Color.Transparent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                                LibraryIcon(symbol, tint = if (selected) LibraryAccent else LibraryMuted)
-                            }
-                            Text(title, fontSize = 13.sp, color = if (selected) LibraryText else LibraryMuted)
+            LibraryBar(screen,!activity.isWorking(),pending.size){page=it}
+        }) { padding ->
+            panelState.SaveableStateProvider("phone/"+page+"/"+platform) {
+                val content=Modifier.padding(padding)
+                when (screen) {
+                    LibraryPage.Settings -> PlatformSettings(platform,content)
+                    LibraryPage.Updates -> Updates(content)
+                    LibraryPage.Storage -> Storage(content)
+                    LibraryPage.Recent -> ProgressPage(platform,content)
+                    LibraryPage.Manage -> ManagementPage(platform,pending,content)
+                    LibraryPage.Games -> Games(platform,query,queryChanged,filter,filterChanged,list,content)
+                }
+            }
+        }
+    }
+    @Composable private fun ProgressPage(platform:Int,modifier:Modifier) {
+        val played=activity.gameEntries().filter{it.played>0 || activity.hasSession(it.id)}.sortedByDescending{it.played}
+        LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,4.dp,18.dp,22.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)){
+            item { PlatformSwitch(platform) }
+            if(activity.isWorking())item { Working() }
+            item { Text("最近游玩 · "+played.size,style=MaterialTheme.typography.titleMedium) }
+            if(played.isEmpty())item {
+                Text("开始游戏后，这里会显示上次画面和游玩进度。",color=LibraryMuted)
+                TextButton({page="library"}){Text("前往游戏库")}
+            }
+            items(played,key={it.id}){ game ->
+                val canResume=activity.hasSession(game.id)
+                val slots=remember(game.id){activity.slotsFor(game)}
+                var expanded by rememberSaveable(game.id){mutableStateOf(false)}
+                Group {
+                    Row(Modifier.fillMaxWidth().clickable(enabled=!activity.isWorking()){activity.manage(game)}.padding(13.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        SessionPreview(slots,StateSlots.AUTO,revision){MediaBadge(game)}
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text(game.name,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text("累计 "+PlayTime.format(game.playTimeMillis),style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
                         }
+                    }
+                    HorizontalDivider(color=LibraryLine)
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
+                        TextButton({expanded=!expanded},enabled=!activity.isWorking()){Text(if(expanded)"收起存档" else "查看存档")}
+                        TextButton({activity.playOrContinue(game)},enabled=!activity.isWorking()){
+                            LibraryIcon(LibrarySymbol.Play,Modifier.size(16.dp));Spacer(Modifier.width(6.dp))
+                            Text(if(canResume)"继续游戏" else "启动游戏")
+                        }
+                    }
+                    if(expanded){
+                        HorizontalDivider(color=LibraryLine)
+                        SavedGames(activity,game,revision)
                     }
                 }
             }
-        }) { padding ->
-            when (page) {
-                "settings" -> PlatformSettings(platform, Modifier.padding(padding))
-                "updates" -> Updates(Modifier.padding(padding))
-                "storage" -> panelState.SaveableStateProvider("storage"){Storage(Modifier.padding(padding))}
-                else -> Games(platform, query, queryChanged, filter, filterChanged, list, Modifier.padding(padding))
+        }
+    }
+    @Composable private fun ManagementPage(platform:Int,pending:List<GameLibrary.Game>,modifier:Modifier) {
+        LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,4.dp,18.dp,22.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)){
+            item { PlatformSwitch(platform) }
+            if(activity.isWorking())item { Working() }
+            item { Section("导入与维护") {
+                SettingRow(LibrarySymbol.Plus,"添加游戏","镜像、ZIP 或游戏目录"){activity.addGame()}
+                HorizontalDivider(color=LibraryLine)
+                SettingRow(LibrarySymbol.Folder,"恢复游戏备份","从 .necsave 还原成独立副本"){activity.restoreBackup()}
+                HorizontalDivider(color=LibraryLine)
+                SettingRow(LibrarySymbol.Hard,"存储清理","查看占用和存档引用"){page="storage"}
+            } }
+            item { Text("待配置 · "+pending.size,style=MaterialTheme.typography.titleMedium) }
+            if(pending.isEmpty())item { Text(if(platform==98)"当前没有待配置的游戏" else "PC-88 游戏可在详情的磁盘页设置默认盘位。",color=LibraryMuted) }
+            items(pending,key={it.id}){game ->
+                Group {
+                    SettingRow(LibrarySymbol.Floppy,game.name,game.startupHint.ifBlank{"需要确认启动环境"}){activity.manage(game)}
+                    HorizontalDivider(color=LibraryLine)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                        TextButton({activity.gameAction(game,"append")},enabled=!activity.isWorking()){Text("追加磁盘")}
+                        TextButton({openLaunch(game,true)},enabled=!activity.isWorking()){Text("启动环境与盘位")}
+                    }
+                }
             }
         }
     }
@@ -332,21 +394,26 @@ internal class LibraryUi(private val activity: MainActivity) {
     }
     @Composable private fun Games(platform: Int, query: String, queryChanged: (String) -> Unit, filter: Int, filterChanged: (Int) -> Unit, list: LazyListState, modifier: Modifier) {
         val all = activity.gameEntries()
+        var favorites by rememberSaveable(platform) { mutableStateOf(false) }
+        var category by rememberSaveable(platform) { mutableStateOf("") }
+        val categories = all.map { it.category }.filter { it.isNotEmpty() }.distinct().sorted()
+        val activeCategory = category.takeIf { it in categories }.orEmpty()
         val visible = all.filter { game ->
-            (filter == 0 || mediaType(game) == filter) && (game.name.contains(query.trim(), true) || game.media.any { it.name.contains(query.trim(), true) })
+            (!favorites || game.favorite) && (activeCategory.isEmpty() || game.category==activeCategory) &&
+                (filter == 0 || mediaType(game) == filter) && (game.name.contains(query.trim(), true) || game.media.any { it.name.contains(query.trim(), true) })
         }
-        val recent = all.firstOrNull { it.played > 0 }
+        val recent = all.firstOrNull { it.played > 0 && activity.hasSession(it.id) }
         val types = if (platform == 88) listOf("全部类型", "软盘") else listOf("全部类型", "软盘", "硬盘", "混合介质")
         LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp, 3.dp, 20.dp, 20.dp)) {
-            item("platform") { PlatformSwitch(platform); Spacer(Modifier.height(24.dp)) }
+            item("platform") { PlatformSwitch(platform); Spacer(Modifier.height(12.dp)) }
             if (activity.isWorking()) item("progress") { Working(); Spacer(Modifier.height(16.dp)) }
-            if (recent != null) item("recent") {
-                Text("最近启动", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp)); Recent(recent); Spacer(Modifier.height(23.dp))
+            if (recent != null && query.isBlank() && !favorites && activeCategory.isEmpty() && filter==0) item("recent") {
+                Group { SettingRow(LibrarySymbol.Play,"继续游戏",recent.name){activity.continueSession(recent)} }
+                Spacer(Modifier.height(12.dp))
             }
             item("search") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("全部游戏", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(if(favorites)"我的收藏" else "全部游戏", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     Text(if (visible.size == all.size) "${all.size} 款" else "${visible.size} / ${all.size} 款", color = LibraryMuted, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -359,26 +426,19 @@ internal class LibraryUi(private val activity: MainActivity) {
                         ActionIcon(LibrarySymbol.Filter, "按镜像类型筛选", { showChoices("镜像类型", types.toTypedArray(), filter, IntConsumer { filterChanged(it) }) }, if (filter == 0) LibraryMuted else LibraryAccent)
                     }
                 }
+                if(all.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    FilterChip(!favorites && activeCategory.isEmpty() && filter==0,{favorites=false;category="";filterChanged(0)},{Text("全部")})
+                    FilterChip(favorites,{favorites=!favorites},{Text("收藏")})
+                    categories.forEach { title ->
+                        FilterChip(title==activeCategory,{category=if(title==activeCategory) "" else title},{Text(title)})
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
             }
             items(visible, key = { it.id }) { GameRow(it) }
             if (visible.isEmpty()) item("empty") {
                 if(all.isEmpty()) Button(onClick=activity::addGame,enabled=!activity.isWorking(),modifier=Modifier.fillMaxWidth().padding(vertical=16.dp)){Text("导入第一款游戏")}
                 else Text("没有符合条件的游戏", Modifier.fillMaxWidth().padding(vertical=26.dp),color=LibraryMuted)
-            }
-        }
-    }
-    @Composable private fun Recent(game: GameLibrary.Game) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Brush.horizontalGradient(listOf(Color(0xff252e26), Color(0xff2d3d2d))))
-            .border(1.dp, Color(0xff3d4e3d), RoundedCornerShape(17.dp))) {
-            RecentDiskArt(mediaType(game) == 1, Modifier.align(Alignment.CenterEnd).width(150.dp).height(157.dp))
-            Column(Modifier.fillMaxWidth().heightIn(min = 157.dp).padding(17.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(game.name, Modifier.fillMaxWidth(.68f), fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(mediaInfo(game), Modifier.fillMaxWidth(.66f), style = MaterialTheme.typography.bodySmall, color = Color(0xffb4c3b1), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Button(shape = RoundedCornerShape(12.dp), onClick = { if (activity.hasSession(game.id)) activity.continueSession(game) else activity.start(game) }, enabled = !activity.isWorking(), modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
-                    LibraryIcon(LibrarySymbol.Play, Modifier.size(16.dp)); Spacer(Modifier.width(7.dp))
-                    Text(if (activity.hasSession(game.id)) "继续游戏" else "启动游戏")
-                }
             }
         }
     }
@@ -397,8 +457,11 @@ internal class LibraryUi(private val activity: MainActivity) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                     MediaBadge(game)
                     Column(Modifier.weight(1f)) {
-                        Text(game.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(mediaInfo(game), color = LibraryMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if(game.favorite)"★ " else "")+game.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if(game.category.isNotEmpty())Text(game.category,color=LibraryAccent,style=MaterialTheme.typography.labelSmall)
+                        val needsSetup=activity.currentPlatform()==98 && !game.startupReady
+                        Text(if(needsSetup)"待配置 · "+game.startupHint.ifEmpty{"确认盘位"} else mediaInfo(game),
+                            color=if(needsSetup)Color(0xffffce7c) else LibraryMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (game.playTimeMillis > 0) Text("游玩 ${PlayTime.format(game.playTimeMillis)}", color = LibraryMuted, style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -406,7 +469,6 @@ internal class LibraryUi(private val activity: MainActivity) {
                     Box(Modifier.size(36.dp).background(Color(0xff2e3b30), RoundedCornerShape(18.dp)))
                     ActionIcon(LibrarySymbol.Play, "启动 ${game.name}", { activity.start(game) }, LibraryAccent)
                 }
-                ActionIcon(LibrarySymbol.More, "${game.name} 的游戏管理", { activity.manage(game) })
             }
             HorizontalDivider(color = LibraryLine)
         }
@@ -462,10 +524,6 @@ internal class LibraryUi(private val activity: MainActivity) {
                 .padding(top=if(desktop)12.dp else 3.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(if(desktop)13.dp else 19.dp)){
                 if(!desktop){
                     PlatformSwitch(platform)
-                    Column{
-                        Text("平台设置", style=MaterialTheme.typography.headlineLarge)
-                        Text("当前游戏库 · PC-$platform",color=LibraryMuted,fontSize=14.sp)
-                    }
                 }
                 if(activity.isWorking())Working()
                 settingGroups.indices.forEach{SettingsGroup(it,platform)}
@@ -475,6 +533,7 @@ internal class LibraryUi(private val activity: MainActivity) {
     @Composable private fun SettingsGroup(group:Int, platform:Int){
         when(group){
             0 -> Section("系统资源") {
+                if(desktop) SettingRow(LibrarySymbol.Folder,"恢复游戏备份","从 .necsave 恢复为新副本"){activity.restoreBackup()}
                 SettingRow(LibrarySymbol.Chip, "系统 ROM / 字库", "导入 PC-$platform 平台资源") { activity.openPlatformSetting("rom") }
                 if (platform == 98) {
                     HorizontalDivider(color = LibraryLine)
@@ -487,6 +546,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                 SettingRow(LibrarySymbol.Audio, "手机音频输出", "采样率与缓冲", "跟随系统") { activity.openPlatformSetting("audio") }
             }
             2 -> Section("帮助") {
+                if(!desktop) SettingRow(LibrarySymbol.Book,"最近更新",updateStatus.ifEmpty{"版本记录与更新检查"}){openUpdates()}
                 SettingRow(LibrarySymbol.Monitor,"实机展厅","旋转机身，点选部件"){ exhibit=true }
                 HorizontalDivider(color=LibraryLine)
                 SettingRow(LibrarySymbol.Book, "新手引导", "导入、换盘、操作与存档") { openGuide() }
@@ -530,7 +590,6 @@ internal class LibraryUi(private val activity: MainActivity) {
         }
         LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(19.dp)) {
             item {
-                if(!desktop) Text("最近更新", style = MaterialTheme.typography.headlineLarge)
                 Text("当前版本 ${BuildConfig.VERSION_NAME}", color = LibraryMuted, style = MaterialTheme.typography.bodySmall)
             }
             if (notes == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -571,8 +630,46 @@ internal class LibraryUi(private val activity: MainActivity) {
         var model by rememberSaveable(game.id, game.machineOptions["np2kai_model"]) { mutableStateOf(models?.value(game.machineOptions, game.mode) ?: "") }
         var muted by rememberSaveable(game.id, game.machineOptions["output_volume"]) { mutableStateOf(game.machineOptions["output_volume"] == "0") }
         val valid = name.trim().isNotEmpty() && name.length <= 80 && !activity.isWorking()
-        Scaffold(modifier = Modifier.imePadding(), containerColor = LibraryBackground, contentWindowInsets = WindowInsets(0, 0, 0, 0), topBar = { if(!desktop) Header("游戏管理", { managementGame = null }) }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(21.dp)) {
+        var panel by rememberSaveable(game.id){mutableStateOf(GamePanel.Overview)}
+        val scrolls=GamePanel.entries.map { key(game.id,it){rememberScrollState()} }
+        val pending=platform==98 && !game.startupReady
+        val session=activity.hasSession(game.id)
+        Scaffold(modifier = Modifier.imePadding(), containerColor = LibraryBackground, contentWindowInsets = WindowInsets(0, 0, 0, 0), topBar = {
+            Column {
+                if(!desktop) Header(if(panel==GamePanel.Overview)"游戏详情" else game.name, { managementGame = null })
+                GamePanelBar(panel,!activity.isWorking()){focus.clearFocus();panel=it}
+            }
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scrolls[panel.ordinal]).padding(16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                if (activity.isWorking()) Working()
+                when(panel){
+                    GamePanel.Overview -> GameOverview(game,platform,pending,session)
+                    GamePanel.Media -> GameMedia(game,platform)
+                    GamePanel.Files -> GameFiles(game)
+                    GamePanel.Options -> {
+                        Section("基本配置") {
+                            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(name, { name = it }, label = { Text("显示名称") }, singleLine = true, isError = name.isBlank() || name.length > 80,
+                                    modifier = Modifier.fillMaxWidth(), enabled = !activity.isWorking())
+                                if (platform == 88) SettingChoice("机器模式", MachineOptions.PC88_BOOT_MODES[mode], MachineOptions.PC88_BOOT_MODES.toList()) { mode = it }
+                                else if (models != null) SettingChoice("机器模式", model, models.names.toList()) { model = models.values[it] }
+                                SettingChoice("游戏音频", if (muted) "静音" else "正常输出", listOf("正常输出", "静音")) { muted = it == 1 }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilledTonalButton(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.saveProfile(game, name, mode, model, muted, false) }, enabled = valid, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("保存配置") }
+                            Button(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.saveProfile(game, name, mode, model, muted, true) }, enabled = valid, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Text("保存并启动")
+                            }
+                        }
+                        GameOptions(game,platform)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun GameOverview(game:GameLibrary.Game,platform:Int,pending:Boolean,session:Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                     MediaBadge(game, true)
                     Column(Modifier.weight(1f)) {
@@ -581,28 +678,39 @@ internal class LibraryUi(private val activity: MainActivity) {
                         Text("累计游玩 ${PlayTime.format(game.playTimeMillis)}", color = LibraryMuted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (activity.isWorking()) Working()
-                Section("游戏配置") {
-                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(name, { name = it }, label = { Text("显示名称") }, singleLine = true, isError = name.isBlank() || name.length > 80,
-                            modifier = Modifier.fillMaxWidth(), enabled = !activity.isWorking())
-                        if (platform == 88) SettingChoice("机器模式", MachineOptions.PC88_BOOT_MODES[mode], MachineOptions.PC88_BOOT_MODES.toList()) { mode = it }
-                        else if (models != null) SettingChoice("机器模式", model, models.names.toList()) { model = models.values[it] }
-                        SettingChoice("游戏音频", if (muted) "静音" else "正常输出", listOf("正常输出", "静音")) { muted = it == 1 }
-                    }
+                var editing by remember(game.id) { mutableStateOf(false) }
+                var tag by remember(game.id,game.category) { mutableStateOf(game.category) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    FilterChip(game.favorite,{activity.organize(game,!game.favorite,game.category)},
+                        {Text(if(game.favorite) "★ 已收藏" else "☆ 收藏")},enabled=!activity.isWorking())
+                    AssistChip({editing=true},{Text(game.category.ifEmpty{"设置分类"},maxLines=1,overflow=TextOverflow.Ellipsis)},enabled=!activity.isWorking())
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalButton(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.saveProfile(game, name, mode, model, muted, false) }, enabled = valid, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("保存配置") }
-                    Button(shape = RoundedCornerShape(12.dp), onClick = { focus.clearFocus(); activity.saveProfile(game, name, mode, model, muted, true) }, enabled = valid, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        LibraryIcon(LibrarySymbol.Play, Modifier.size(17.dp)); Spacer(Modifier.width(7.dp)); Text("启动")
-                    }
+                if(editing)AlertDialog(onDismissRequest={editing=false},title={Text("游戏分类")},
+                    text={OutlinedTextField(tag,{tag=it.take(24)},singleLine=true,label={Text("分类名 · 留空移除")})},
+                    confirmButton={TextButton({editing=false;activity.organize(game,game.favorite,tag)}){Text("保存")}},
+                    dismissButton={TextButton({editing=false;tag=game.category}){Text("取消")}})
+                Button(onClick={activity.playOrContinue(game)},enabled=!activity.isWorking(),
+                    shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().heightIn(min=50.dp)){
+                    LibraryIcon(if(pending && !session)LibrarySymbol.Settings else LibrarySymbol.Play,Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if(session)"继续上次游戏" else if(pending)"准备启动环境" else "启动游戏")
                 }
-                Section("启动与机器") {
-                    if(activity.hasSession(game.id)){
-                        SettingRow(LibrarySymbol.Play,"重新启动","从当前启动盘开机"){activity.restartGame(game)}
-                        HorizontalDivider(color=LibraryLine)
+                Section(if(pending)"待配置" else "启动方式"){
+                    SettingRow(LibrarySymbol.Hard,if(platform==98)"启动环境与盘位" else "默认盘位",
+                        if(pending)game.startupHint.ifBlank{"需要确认启动盘"} else mediaSummary(game)){openLaunch(game,true)}
+                    if(pending)SettingRow(LibrarySymbol.Plus,"追加磁盘 / 补齐缺盘","保留原盘与存档"){activity.gameAction(game,"append")}
+                    if(session)SettingRow(LibrarySymbol.Play,"重新启动","从当前盘位重新开机"){activity.restartGame(game)}
+                }
+                Section("游戏进度"){SavedGames(activity,game,revision)}
+                Group{SettingRow(LibrarySymbol.Book,"截图相册"){activity.gameAction(game,"album")}}
+    }
+
+    @Composable private fun GameOptions(game:GameLibrary.Game,platform:Int) {
+                Section("设备与操作") {
+                    if(platform==98){
+                        SettingRow(LibrarySymbol.Chip,"智能内存建议",if(game.memoryMb>0) "${game.memoryMb} MB · ${game.memoryReason}" else "检查游戏需要的扩展内存"){activity.gameAction(game,"memory")}
                     }
-                    SettingRow(LibrarySymbol.Hard, if (platform == 98) "启动环境与盘位" else "默认盘位", mediaSummary(game)) { openLaunch(game, true) }
+                    SettingRow(LibrarySymbol.Settings,"本游戏按键布局","单独设置工具球八个方向"){activity.gameAction(game,"layout")}
                     HorizontalDivider(color = LibraryLine)
                     SettingRow(LibrarySymbol.Chip, "完整机器设置", "CPU、内存、音源、混音器与画面") { openSettings(game) }
                     if (platform == 98) {
@@ -610,29 +718,43 @@ internal class LibraryUi(private val activity: MainActivity) {
                         SettingRow(LibrarySymbol.Book, "字库设置 · BMP / ROM") { activity.gameAction(game, "font") }
                     }
                 }
-                Section("关联镜像") {
+    }
+
+    @Composable private fun GameMedia(game:GameLibrary.Game,platform:Int) {
+                Section("启动与盘位") {
+                    SettingRow(LibrarySymbol.Hard, if(platform==98)"启动环境与盘位" else "默认盘位",mediaSummary(game)){openLaunch(game,true)}
+                    if(platform==98)SettingRow(LibrarySymbol.Book,"启动诊断",game.startupHint.ifEmpty{"检查盘组、驱动和内存需求"}){activity.gameAction(game,"inventory")}
+                    SettingRow(LibrarySymbol.Plus,"追加磁盘 / 补齐缺盘","镜像、ZIP 或文件夹，保留原盘与存档"){activity.gameAction(game,"append")}
+                    SettingRow(LibrarySymbol.Folder,"管理磁盘文件","导出磁盘副本或添加存档盘"){activity.gameAction(game,"files")}
+                }
+                Section("关联镜像 · "+game.media.size) {
                     game.media.forEachIndexed { index, disk ->
                         if (index > 0) HorizontalDivider(color = LibraryLine)
                         Row(Modifier.fillMaxWidth().padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             LibraryIcon(if (GameLibrary.hardDisk(disk)) LibrarySymbol.Hard else LibrarySymbol.Floppy, tint = LibraryMuted)
                             Column(Modifier.weight(1f).padding(vertical = 11.dp)) {
                                 Text(disk.name, style = MaterialTheme.typography.bodyMedium)
+                                val role=game.roles[disk.file.name].orEmpty()
+                                if(role.isNotEmpty())Text(role,color=LibraryAccent,style=MaterialTheme.typography.labelSmall)
                                 if (disk.titles.size > 1) Text("含 ${disk.titles.size} 张内嵌盘", style = MaterialTheme.typography.bodySmall, color = LibraryMuted)
                             }
                             ActionIcon(LibrarySymbol.More, "管理磁盘 ${disk.name}", { activity.diskActions(game, disk) })
                         }
                     }
                 }
-                Section("游戏资源与维护") {
-                    SettingRow(LibrarySymbol.Folder, "管理磁盘文件", "导出磁盘副本或添加存档盘") { activity.gameAction(game, "files") }
-                    HorizontalDivider(color = LibraryLine)
+    }
+
+    @Composable private fun GameFiles(game:GameLibrary.Game) {
+                Section("备份与相册") {
+                    SettingRow(LibrarySymbol.Book,"截图相册","查看本游戏的原始画面"){activity.gameAction(game,"album")}
+                    SettingRow(LibrarySymbol.Folder,"备份完整游戏","含磁盘、进度和设置，仅限自用"){activity.gameAction(game,"backup")}
+                }
+                Section("资源维护") {
                     SettingRow(LibrarySymbol.Book, "修复磁盘名称编码", "GBK → Shift_JIS") { activity.gameAction(game, "encoding") }
                     HorizontalDivider(color = LibraryLine)
                     SettingRow(LibrarySymbol.Folder, "导入本游戏固件 / 字库") { activity.chooseGameResources(game) }
                 }
                 OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { activity.gameAction(game, "remove") }, enabled = !activity.isWorking(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("移除游戏", color = MaterialTheme.colorScheme.error) }
-            }
-        }
     }
     @Composable private fun ImportSheet(platform:Int){
         val plan=importPlan
@@ -643,6 +765,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                 Button(onClick={activity.chooseGameSource(false,manualName)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("选文件")}
                 Text("可选游戏 ZIP，或一次选择同一游戏的多张磁盘镜像。",style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
                 OutlinedButton(onClick={activity.chooseGameSource(true,manualName)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("选文件夹")}
+                TextButton(onClick=activity::restoreBackup,enabled=enabled){Text("从游戏备份恢复")}
                 Row(verticalAlignment=Alignment.CenterVertically){Text("导入前修改游戏名",Modifier.weight(1f));Switch(manualName,{manualName=it},enabled=enabled)}
             }else{
                 Text(plan.title,style=MaterialTheme.typography.titleMedium)
@@ -702,16 +825,10 @@ internal class LibraryUi(private val activity: MainActivity) {
         first != null && second != null && first.file == second.file && first.index == second.index
 
     @Composable private fun LaunchSheet(game: GameLibrary.Game, platform: Int) {
-        val systems = remember(platform) { BootEnvironment.SYSTEMS.filter { BootEnvironment.hasSystem(activity, it) } }
-        val memoryDrivers = remember(platform) { platform == 98 && BootEnvironment.hasMemoryDrivers(activity) }
-        var media by remember(game.id, defaultsOnly, game.startupInstance, game.startupSystem) { mutableStateOf(LaunchMedia.defaults(game)) }
+        var media by remember(game.id, defaultsOnly, game.startupInstance, game.startupSystem, game.hardDisk, game.first, game.second) { mutableStateOf(LaunchMedia.defaults(game)) }
         var rememberMedia by remember(game.id) { mutableStateOf(true) }
-        var system by remember(game.id, game.startupInstance, game.startupSystem) { mutableStateOf(BootEnvironment.selected(game)) }
-        var memory by remember(game.id, game.startupMemory) { mutableStateOf(if (memoryDrivers) game.startupMemory else "none") }
-        var source by remember(game.id, game.startupSource) { mutableStateOf(game.startupSource) }
-        var command by remember(game.id, game.startupEntry) { mutableStateOf(game.startupEntry) }
         val needsBoot = media.floppyA==null && media.hardDisk==null
-        var showBootSettings by remember(game.id) { mutableStateOf(defaultsOnly || needsBoot) }
+        var showBootSettings by remember(game.id) { mutableStateOf(defaultsOnly || needsBoot || !game.startupReady) }
         val floppies = remember(game.id, game.startupInstance, game.media.size) { GameLibrary.media(game).filter { !GameLibrary.hardDisk(it.disk) }.map { LaunchMedia.Ref(it.disk.file.name, it.index) to it.label() } }
         val disks = remember(game.id, game.media.size) { game.media.filter { GameLibrary.hardDisk(it) }.map { LaunchMedia.Ref(it.file.name, 0) to it.name } }
         Sheet(if (defaultsOnly && platform == 98) "启动环境与盘位" else if (defaultsOnly) "默认盘位" else "启动盘位",
@@ -732,6 +849,12 @@ internal class LibraryUi(private val activity: MainActivity) {
                 }
             }) {
                 Text(game.name, style = MaterialTheme.typography.titleMedium)
+                if (platform == 98 && game.startupHint.isNotEmpty()) {
+                    Text(game.startupHint, style=MaterialTheme.typography.bodySmall,
+                        color=if(game.startupReady) LibraryMuted else MaterialTheme.colorScheme.error)
+                    if(game.confirmedDisk.isNotEmpty() && media.hardDisk?.file==game.confirmedDisk)
+                        Text("已反馈本盘可进入游戏",color=LibraryAccent)
+                }
                 if(needsBoot)Text(if(platform==98)"请选择软驱 A 的启动盘、硬盘，或准备系统盘。" else "请选择软驱 A 的启动盘。",color=LibraryAccent)
                 MediaPicker("软驱 A", label(game, media.floppyA), floppies, !launching && !activity.isWorking()) { selected ->
                     if (same(selected, media.floppyB)) launchError = "这张盘已经放在软驱 B"
@@ -766,21 +889,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                     }
                 }
                 if (platform == 98 && showBootSettings) {
-                    SettingChoice("系统盘 / 启动环境", BootEnvironment.label(system), systems.map(BootEnvironment::label), !launching && !activity.isWorking()) { index ->
-                        system = systems[index]
-                        if (system != "auto" && system != "dos62") memory = "none"
-                    }
-                    if (system != "existing") {
-                        if (memoryDrivers && (system == "auto" || system == "dos62")) {
-                            SettingChoice("DOS 内存驱动", BootEnvironment.MEMORY_LABELS[BootEnvironment.MEMORIES.indexOf(memory).coerceAtLeast(0)], BootEnvironment.MEMORY_LABELS.toList(), !activity.isWorking()) { memory = BootEnvironment.MEMORIES[it] }
-                            Text("XMS / EMS 使用 DOS 6.2 驱动，扩展内存沿用系统设置。", style = MaterialTheme.typography.bodySmall)
-                        }
-                        val sources = game.media.filter { !game.generatedMedia.containsKey(it.file.name) }
-                        SettingChoice("游戏数据盘", game.disk(source)?.name ?: "自动选择", listOf("自动选择") + sources.map { it.name }, !activity.isWorking()) { index -> source = if (index == 0) "" else sources[index - 1].file.name; command = "" }
-                        if (source.isNotEmpty()) OutlinedTextField(command, onValueChange = { command = it }, label = { Text("启动文件 · 留空自动选择，可填 DRESS/DRESS.BAT") }, enabled = !activity.isWorking(), modifier = Modifier.fillMaxWidth())
-                    }
-                    OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { activity.prepareStartup(game, system, memory, source, command, defaultsOnly) }, enabled = system in systems && !launching && !activity.isWorking(), modifier = Modifier.fillMaxWidth()) { Text(if (system == "existing") "使用现有盘位" else "准备系统盘 / 游戏硬盘") }
-                    if (game.startupHint.isNotEmpty()) Text(game.startupHint, style = MaterialTheme.typography.bodySmall)
+                    BootSettings(activity,game,defaultsOnly,!launching && !activity.isWorking())
                 }
                 if (!defaultsOnly) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = rememberMedia, onCheckedChange = { rememberMedia = it }, enabled = !launching)
@@ -936,17 +1045,5 @@ internal class LibraryUi(private val activity: MainActivity) {
             }
         }
         TextButton(onClick = { draft["m88_dipsw"] = "1829" }) { Text("恢复 0.25 默认 DIP") }
-    }
-    @Composable private fun SettingChoice(title: String, selected: String, choices: List<String>, enabled: Boolean = true, change: (Int) -> Unit) {
-        var expanded by remember { mutableStateOf(false) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            Box {
-                OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(selected) }
-                DropdownMenu(expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 340.dp)) {
-                    choices.forEachIndexed { index, value -> DropdownMenuItem(text = { Text(value) }, onClick = { change(index); expanded = false }) }
-                }
-            }
-        }
     }
 }

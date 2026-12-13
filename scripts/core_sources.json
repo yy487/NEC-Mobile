@@ -1,0 +1,31 @@
+{
+  "m88": {
+    "src/pc88/pc88.cpp": "87385d0e3794a099aac6c7b9205d74ecf3fc813dc95994bc16f37d673a3ce698",
+    "src/pc88/mouse.cpp": "dc22a44716a1a56ce173b01d2b01e9c3993a318c10dd5d80c389ccffe5819867",
+    "src/pc88/sound.cpp": "78ed26fd5bee262c7ff2bdaf43d3d072a41ecef5f7e6c6fef704e3aa1b3ddad3",
+    "src/pc88/sound.h": "b8c5e14d511042f30d6cb372e3f69766363dd46014f659d73f10613079e69120",
+    "src/pc88/sio.cpp": "99e95947b666f77f86de197434b99b88f4bf35a647d9b7902ce919612eb74086",
+    "src/common/device.cpp": "a566df3913b053889590d9f8c887ab7165cce201ed8996438d88f3200dc7a1e5",
+    "src/devices/opna.cpp": "68597b0b4c52de9c7a08602125b1061c62b6ad582847e313d35ae144c9d8ee1f",
+    "src/common/srcbuf.cpp": "45deda8f9b51002c7f007df6ebd84bb6ac04c5401902b2dcbc5cf1a944594b9a",
+    "src/pc88/screen.cpp": "776e25e0a65e568ec92d8049a0d7413fa8d186041ca392ab6d1eff790b2e0405",
+    "src/pc88/opnif.cpp": "861b525d32bbb0b813ecf782a17c7036974569212e6660fe5f118b43a3c0c1d8",
+    "src/devices/psg.cpp": "cbbf5c922724e850fcd7542d1f612a52f2fa638523aac91274bc06cee265dbd8"
+  },
+  "np2kai-source": {
+    "sdl/libretro/libretro.c": "ec623f5be0a62b23ea454bd95aeecc04f45f7caf68b3bac43a142f54862bfbdb",
+    "sdl/libretro/nec_dos_trace.h": "4c0b20a663dfc4a077f514514864e316e668e2b8dbd5f986487622802b7e960a",
+    "i386c/ia32/instructions/ctrl_trans.c": "51c41ef6bff7e94cd2e79182a5348d7538e6a8286309d20eb6f3e76bb7a69d4b",
+    "sdl/link.T": "b31b1d69f6a450400fcc9d93cfe224bc3c7212be4c45bdec2763492ad4218b28",
+    "sdl/np2.c": "7d31c40feaad40b3ed0fc86293427ee5d40497410ee4f4d590fa3dbb0f7ff5c3",
+    "bios/bios1b.c": "7d0a6bde3a48c3b8395b5cae01235d2d0b005ac77951d624e3b01c7e6218b103",
+    "sdl/cmmidi.c": "1995095416f157f52d3cb14239d11b80bad6da82c583a70bd4717b012ba04c49",
+    "io/mouseif.c": "1af2a556598428c8ba42af390defcac9f24366b02b1adf83a6660d08d946772f",
+    "font/fontpc98.c": "d9fefe3a32adb6643a2fe889e3aa7d3761ed5399deb6f089c369d110536df721",
+    "font/fontv98.c": "9bea761c297254f746d4d1015fa02773f89694eb22419a039792c2ea773d5353",
+    "sound/soundrom.c": "7f4d6f7d20899ab8f0363e7b0796970cbb51195b8f8d0686958f5f91e0d12008",
+    "sound/fmgen/fmgen_opna.cpp": "049ae2411746d995be8a0065597941aed0977d48c35066754b500b07a3941440",
+    "sound/fmgen/fmgen_file.cpp": "03ed5d73ebfd70325ec00d67db94ab71e9dc19da8390fd45c9f092baca761437",
+    "sound/opna.c": "0c08f9c14fdca60f1224976062cff780e01fa907e6e617e47fa92fa5bf0ea616"
+  }
+}

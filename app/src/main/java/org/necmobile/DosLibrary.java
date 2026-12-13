@@ -264,7 +264,7 @@ final class DosLibrary {
             names.add(draft.source.toURI().relativize(file.toURI()).getPath().replaceAll("/$", "").getBytes(OEM));
         }
         try {
-            Native.buildDosDisk(template.file.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), startup.getBytes(OEM), autoexec.getBytes(OEM));
+            Native.buildDosDisk(template.file.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), startup.getBytes(OEM), autoexec.getBytes(OEM), false, false);
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             for (File file : draft.entries) if (file.isFile() && (FontResources.name(file.getName()) || FontResources.bitmap(file))) {
                 String name = file.getName().toLowerCase(Locale.ROOT);

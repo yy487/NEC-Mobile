@@ -8,9 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class BootEnvironment {
-    static final int PLAN_VERSION = 2;
-    static final String[] SYSTEMS = {"auto", "existing", "freedos", "dos33", "dos50", "dos62", "dos21"};
-    static final String[] LABELS = {"自动准备", "使用现有盘位", "FreeDOS(98)", "MS-DOS 3.3D", "MS-DOS 5.0A", "MS-DOS 6.2", "MS-DOS 2.1"};
+    static final int PLAN_VERSION = 4;
+    static final String[] SYSTEMS = {"auto", "existing", "freedos", "install", "installed", "dos33", "dos50", "dos62", "dos21"};
+    static final String[] LABELS = {"自动准备", "使用现有盘位", "FreeDOS(98)", "手动安装到新硬盘", "启动已安装程序", "MS-DOS 3.3D", "MS-DOS 5.0A", "MS-DOS 6.2", "MS-DOS 2.1"};
     static final String[] MEMORIES = {"none", "xms", "ems"};
     static final String[] MEMORY_LABELS = {"保留默认环境", "XMS · HIMEM", "XMS + EMS · HIMEM / EMM386"};
     private final Context context;
@@ -72,58 +72,6 @@ final class BootEnvironment {
         if (batches.size() == 1) return batches.get(0);
         return batches.isEmpty() && programs.size() == 1 ? programs.get(0) : "";
     }
-    private static final class BatchLaunch {
-        Library.Disk disk;
-        String entry;
-        boolean crossDisk;
-    }
-    private static BatchLaunch launchBatch(GameLibrary.Game game, Map<Library.Disk,JSONObject> facts) throws Exception {
-        Map<String,Library.Disk> owners = new LinkedHashMap<>();
-        for (Map.Entry<Library.Disk,JSONObject> item : facts.entrySet()) for (String path : programs(item.getValue()))
-            owners.putIfAbsent(path.toUpperCase(Locale.ROOT), item.getKey());
-        if (game.startupEntry.isEmpty() && owners.containsKey("AUTOEXEC.BAT")) return null;
-        List<BatchLaunch> candidates = new ArrayList<>();
-        for (Map.Entry<Library.Disk,JSONObject> item : facts.entrySet()) {
-            if (!game.startupSource.isEmpty() && !game.startupSource.equals(item.getKey().file.getName())) continue;
-            JSONArray scripts = item.getValue().optJSONArray("batches");
-            if (scripts == null) continue;
-            for (int index = 0; index < scripts.length(); ++index) {
-                JSONObject script = scripts.getJSONObject(index);
-                String path = oem(script.getString("path"));
-                if (!game.startupEntry.isEmpty() && !game.startupEntry.replace('\\','/').equalsIgnoreCase(path)) continue;
-                String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
-                boolean valid = true, crossDisk = false, runsProgram = false;
-                for (String line : oem(script.getString("text")).replace("\u001a", "").replace('\r','\n').split("\n")) {
-                    line = line.trim().replaceFirst("^@", "");
-                    if (line.isEmpty() || line.startsWith(":")) continue;
-                    String[] words = line.split("\\s+", 2);
-                    String token = words[0].toUpperCase(Locale.ROOT);
-                    if (token.equals("ECHO") || token.equals("ECHO.") || token.equals("REM") || token.equals("PAUSE")) continue;
-                    if (token.equals("CALL") && words.length == 2) token = words[1].split("\\s+", 2)[0].toUpperCase(Locale.ROOT);
-                    token = token.replace("\"", "").replace('\\','/');
-                    Library.Disk owner = null;
-                    if (!token.contains(":") && !token.contains("..") && !token.contains("%")) {
-                        for (String suffix : token.contains(".") ? new String[]{""} : new String[]{".COM", ".EXE"}) {
-                            String program = token + suffix;
-                            if (!program.endsWith(".COM") && !program.endsWith(".EXE")) continue;
-                            owner = owners.get((parent + program).toUpperCase(Locale.ROOT));
-                            if (owner == null) owner = owners.get(program);
-                            if (owner != null) break;
-                        }
-                    }
-                    // Installation commands and unresolved programs are never guessed as a launch script.
-                    if (owner == null) { valid = false; break; }
-                    runsProgram = true;
-                    crossDisk |= owner != item.getKey();
-                }
-                if (valid && runsProgram) {
-                    BatchLaunch launch = new BatchLaunch(); launch.disk = item.getKey(); launch.entry = path; launch.crossDisk = crossDisk;
-                    candidates.add(launch);
-                }
-            }
-        }
-        return candidates.size() == 1 ? candidates.get(0) : null;
-    }
     private JSONObject directoryLaunch(GameLibrary.Game game) throws Exception {
         File file = new File(library.directory(game), "dos-launch.json");
         if (!game.kind.equals("dos-directory") || !file.isFile()) return null;
@@ -133,25 +81,56 @@ final class BootEnvironment {
         }
     }
     void prepare(GameLibrary.Game game, boolean force) throws Exception {
+        DiskInventory inventory=DiskInventory.analyze(game);
+        inventory.apply(game);
+        if(!force && game.startupPlanVersion==0 && !game.startupReady && game.played==0){
+            game.machineOptions.putIfAbsent("np2kai_ExMemory",Integer.toString(inventory.memoryMb));
+            game.machineOptions.putIfAbsent("np2kai_FastMC","ON");
+        }
+        GameLibrary.GeneratedMedia active=game.generatedMedia.get(game.startupInstance);
+        if (!force && game.startupReady && ((active!=null && "installed".equals(active.role)) ||
+                game.played>0 || game.kind.equals("dos-directory"))) {
+            game.startupPlanVersion=PLAN_VERSION;
+            return;
+        }
         game.startupPlanVersion = PLAN_VERSION;
         if ("existing".equals(game.startupPolicy)) {
             game.startupReady = !game.first.isEmpty() || !game.hardDisk.isEmpty();
             return;
         }
         if (!Arrays.asList(MEMORIES).contains(game.startupMemory)) throw new IOException("内存驱动方案无效");
-        Map<Library.Disk, JSONObject> facts = new LinkedHashMap<>();
+        if(game.startupSystem.equals("install") || game.startupSystem.equals("installed")){
+            if(!force && game.startupReady)return;
+            InstallerWorkflow.prepare(library,game,inventory,asset("boot/freedos-v2.hdi","freedos-v2.hdi"));
+            return;
+        }
+        Map<Library.Disk, JSONObject> facts = new LinkedHashMap<>(inventory.facts);
+        // User volumes can contain real progress and zero-byte disk markers. They
+        // remain available for swapping but never participate in automatic installs.
+        facts.keySet().removeIf(inventory::isUser);
         Library.Disk hard = null;
         for (Library.Disk disk : game.media) {
             if (game.generatedMedia.containsKey(disk.file.getName())) continue;
             if (GameLibrary.hardDisk(disk) && (hard == null || disk.file.getName().equals(game.hardDisk))) hard = disk;
-            facts.put(disk, new JSONObject(Native.inspectDisk(disk.file.getAbsolutePath())));
         }
+        if(facts.isEmpty())throw new IOException("找不到原始数据盘，请使用现有盘位");
         if (hard != null) game.hardDisk = hard.file.getName();
         boolean automatic = game.startupSystem.equals("auto") && game.startupMemory.equals("none") && game.startupSource.isEmpty();
+        boolean allowHdi=(game.startupSystem.equals("auto") || game.startupSystem.equals("freedos")) && game.startupMemory.equals("none");
+        boolean requestB=game.auxiliaryDrive.equals("on");
+        if(requestB && (!allowHdi || hard==null || inventory.facts.size()!=1))
+            throw new IOException("辅助 B 盘需要单个 FreeDOS 游戏硬盘或可重建的 DOS 硬盘，且不能占用其他驱动器");
+        if(requestB && facts.get(hard).optString("boot").equals("ready")){
+            JSONObject info=facts.get(hard);
+            if(!"freedos".equals(info.optString("system")) || info.optInt("partitions")!=1 || !"hdi".equals(info.optString("format")))
+                throw new IOException("只可为单分区 FreeDOS 模板的副本增加辅助盘");
+            installDiskSet(game,facts,new HdiBuildPlan("FreeDOS",null,true,true));
+            return;
+        }
         List<Library.Disk> order = new ArrayList<>(facts.keySet());
         Library.Disk preferred = game.disk(game.first);
         if (preferred != null && order.remove(preferred)) order.add(0, preferred);
-        if (automatic) for (Library.Disk disk : order) {
+        if (automatic && !requestB) for (Library.Disk disk : order) {
             String boot = facts.get(disk).optString("boot");
             if (boot.equals("ready") || boot.equals("custom")) {
                 if (GameLibrary.hardDisk(disk)) {
@@ -160,16 +139,36 @@ final class BootEnvironment {
                 } else {
                     game.first = disk.file.getName(); game.firstIndex = 0; game.bootDevice = "floppy";
                     game.second = ""; game.secondIndex = 0;
-                    for (Library.Disk other : order) if (other != disk && !GameLibrary.hardDisk(other)) { game.second = other.file.getName(); break; }
+                    Library.Disk next=inventory.secondFor(disk,order);
+                    if(next!=null) game.second=next.file.getName();
                 }
+                game.startupInstance=""; game.startupEntry="";
                 game.startupReady = true; game.startupHint = "游戏自带启动环境";
                 return;
             }
         }
+        if(!inventory.archives.isEmpty()){
+            if(!allowHdi)throw new IOException("请使用自动准备或手动安装到新硬盘");
+            for(int i=1;i<=10;i++)if(!inventory.archives.containsKey(i))
+                throw new IOException("缺少安装盘 · "+TbsInstaller.name(i));
+            if(facts.size()!=10 || inventory.archives.size()!=10 || new HashSet<>(inventory.archives.values()).size()!=10 ||
+               !inventory.installers.getOrDefault(inventory.archives.get(1),Collections.emptyList()).contains("INSTALL.EXE") ||
+               !inventory.installers.getOrDefault(inventory.archives.get(10),Collections.emptyList()).contains("INSTALL2.EXE"))
+                throw new IOException("TBS 安装盘组不完整、重复或含额外镜像");
+            Map<Library.Disk,JSONObject> sorted=new LinkedHashMap<>();
+            for(Library.Disk disk:inventory.archives.values())sorted.put(disk,facts.get(disk));
+            installDiskSet(game,sorted,new HdiBuildPlan("TBS/TBS.EXE","",false,false),true);
+            game.startupHint="已按 10 张安装盘顺序解包并校验 · TBS/TBS.EXE";
+            return;
+        }
+        if(automatic && facts.values().stream().anyMatch(item->item.optBoolean("inferred")))
+            throw new IOException("检测到专用引导或空白首扇区，保留盘组。请手选软驱 A、B 从现有盘位启动");
         Library.Disk data = null;
         String command = "";
-        BatchLaunch batch = launchBatch(game, facts);
         JSONObject dosLaunch = directoryLaunch(game);
+        String requested=game.startupSource.isEmpty() ? "" : game.startupEntry;
+        DosLaunchAnalyzer.Plan batch=dosLaunch==null ?
+                new DosLaunchAnalyzer(facts).analyze(facts,game.startupSource,requested) : null;
         for (Map.Entry<Library.Disk, JSONObject> item : facts.entrySet()) {
             Library.Disk disk = item.getKey(); JSONObject info = item.getValue();
             if (batch != null && batch.disk != disk) continue;
@@ -181,6 +180,7 @@ final class BootEnvironment {
             if (candidate.isEmpty() && GameLibrary.hardDisk(disk) && dosLaunch != null) candidate = "NECGAME/" + dosLaunch.getString("entry");
             if (candidate.isEmpty()) candidate = entry(info);
             if (candidate.isEmpty()) continue;
+            if(DiskInventory.installer(candidate))throw new IOException("检测到安装程序 · "+candidate+"，请使用“手动安装到新硬盘”");
             candidate = candidate.replace('\\', '/');
             for (String part : candidate.split("/", -1)) DosLibrary.component(part);
             boolean found = false;
@@ -196,16 +196,26 @@ final class BootEnvironment {
             game.startupReady = false; game.startupHint = "请确认现有盘位，或选择游戏数据盘与启动文件";
             return;
         }
+        boolean dataHard = GameLibrary.hardDisk(data);
+        if(batch!=null && batch.rootLayout() && !allowHdi)
+            throw new IOException("此游戏需自带启动外壳，请选择自动准备或 FreeDOS(98)，并保留默认内存环境");
+        if(dataHard && facts.size()==1 && allowHdi && dosLaunch==null &&
+                "missing-dos".equals(facts.get(data).optString("boot"))){
+            boolean root=batch!=null && batch.rootLayout();
+            boolean auxiliary=requestB || (root && batch.driveB && inventory.facts.size()==1 && "auto".equals(game.auxiliaryDrive));
+            installDiskSet(game,facts,new HdiBuildPlan(command,root ? batch.root : null,auxiliary,false));
+            return;
+        }
+        if(requestB)throw new IOException("没有可安全添加辅助分区的硬盘");
         if (batch != null && batch.crossDisk) {
             if ((!game.startupSystem.equals("auto") && !game.startupSystem.equals("freedos")) || !game.startupMemory.equals("none"))
                 throw new IOException("这组数据盘需要硬盘安装，请选择自动准备或 FreeDOS(98)，并保留默认内存环境");
             for (JSONObject info : facts.values()) if (!info.optBoolean("supported") || !info.optBoolean("floppy") ||
                     info.optString("boot").equals("ready") || info.optString("boot").equals("custom"))
                 throw new IOException("启动脚本依赖其他盘中的程序，请使用完整的 DOS 数据软盘组准备硬盘");
-            installDiskSet(game, facts, batch.entry);
+            installDiskSet(game, facts, new HdiBuildPlan(command,null,false,false));
             return;
         }
-        boolean dataHard = GameLibrary.hardDisk(data);
         String system = game.startupSystem;
         if (system.equals("auto")) {
             system = game.startupMemory.equals("none") ? (dataHard ? "dos50" : "dos33") : "dos62";
@@ -256,33 +266,27 @@ final class BootEnvironment {
             return b.read() == -1;
         }
     }
-    private void installDiskSet(GameLibrary.Game game, Map<Library.Disk,JSONObject> facts, String entry) throws Exception {
-        StringBuilder key = new StringBuilder(entry);
-        Set<String> available = new HashSet<>();
-        for (Map.Entry<Library.Disk,JSONObject> item : facts.entrySet()) {
-            key.append('\n').append(item.getKey().file.getName());
-            JSONArray entries = item.getValue().getJSONArray("entries");
-            for (int index = 0; index < entries.length(); ++index) available.add(oem(entries.getJSONObject(index).getString("name")).toUpperCase(Locale.ROOT));
-        }
-        java.util.regex.Pattern marker = java.util.regex.Pattern.compile("(?im)^\\s*IF\\s+NOT\\s+EXIST\\s+([A-Z0-9_~-]{1,8}\\.[0-9]{1,3})\\s+GOTO\\b");
-        for (JSONObject info : facts.values()) {
-            JSONArray scripts = info.optJSONArray("batches");
-            if (scripts == null) continue;
-            for (int index = 0; index < scripts.length(); ++index) {
-                java.util.regex.Matcher matches = marker.matcher(oem(scripts.getJSONObject(index).getString("text")).replace('\r','\n'));
-                while (matches.find()) if (!available.contains(matches.group(1).toUpperCase(Locale.ROOT)))
-                    throw new IOException("缺少安装盘或数据文件：" + matches.group(1) + "，请导入完整盘组");
-            }
-        }
-        String signature = key.toString();
+    private void installDiskSet(GameLibrary.Game game, Map<Library.Disk,JSONObject> facts, HdiBuildPlan plan) throws Exception {
+        installDiskSet(game,facts,plan,false);
+    }
+    private void installDiskSet(GameLibrary.Game game, Map<Library.Disk,JSONObject> facts, HdiBuildPlan plan,boolean tbs) throws Exception {
+        String entry = plan.entry;
+        String signature = plan.signature(facts.keySet())+(tbs?"\ntbs-shell-v1":"");
         for (Library.Disk disk : game.media) {
             GameLibrary.GeneratedMedia generated = game.generatedMedia.get(disk.file.getName());
-            if (generated != null && generated.role.equals("installed") && generated.template.equals("freedos") &&
+            if (generated != null && generated.role.equals("installed") && generated.template.equals("freedos") && generated.version==HdiBuildPlan.VERSION &&
                     generated.configuration.equals(signature) && disk.file.isFile()) {
-                applyInstalled(game, disk, entry, facts.size()); return;
+                JSONObject saved = new JSONObject(Native.inspectDisk(disk.file.getAbsolutePath()));
+                if (!saved.optString("boot").equals("ready") || saved.optInt("partitions")!=(plan.auxiliary ? 2 : 1))
+                    throw new IOException("已有游戏硬盘无法通过校验，已保留原文件，请检查盘位");
+                applyInstalled(game, disk, plan); return;
             }
         }
         File directory = library.directory(game);
+        File template=plan.extendOnly ? facts.keySet().iterator().next().file : asset("boot/freedos-v2.hdi", "freedos-v2.hdi");
+        plan.checkSpace(directory,facts.keySet(),template.length());
+        if(tbs && directory.getUsableSpace()<template.length()+(30L<<20)+(14L<<20))
+            throw new IOException("空间不足，请为解包文件和安装硬盘预留约 76 MB");
         File stage = new File(directory, "dos-install-" + UUID.randomUUID());
         if (!stage.mkdir()) throw new IOException("无法创建多盘安装暂存目录");
         File media = new File(directory, "media"); media.mkdirs();
@@ -290,12 +294,13 @@ final class BootEnvironment {
         File temporary = new File(media, id + ".pending.hdi"), target = new File(media, id + ".hdi");
         try {
             Map<String,JSONObject> files = new LinkedHashMap<>();
-            for (Library.Disk disk : facts.keySet()) {
+            if(!plan.extendOnly)for (Library.Disk disk : facts.keySet()) {
                 JSONArray extracted = new JSONArray(Native.extractDosDisk(disk.file.getAbsolutePath(), stage.getAbsolutePath()));
                 for (int index = 0; index < extracted.length(); ++index) {
                     JSONObject file = extracted.getJSONObject(index);
-                    String path = oem(file.getString("path"));
-                    for (String part : path.split("/", -1)) DosLibrary.component(part);
+                    String path = plan.destination(DosLaunchAnalyzer.oem(file.getString("path")));
+                    if (path.isEmpty())continue;
+                    file.put("destination",path);
                     String name = path.toUpperCase(Locale.ROOT);
                     JSONObject previous = files.get(name);
                     if (previous != null) {
@@ -309,15 +314,23 @@ final class BootEnvironment {
                 }
             }
             List<String> hosts = new ArrayList<>(); List<byte[]> names = new ArrayList<>();
-            for (JSONObject file : files.values()) { hosts.add(file.getString("host")); names.add(oem(file.getString("path")).getBytes(DosLibrary.OEM)); }
-            File template = asset("boot/freedos-v2.hdi", "freedos-v2.hdi");
+            if(tbs){
+                Map<String,File> packages=new LinkedHashMap<>();
+                for(Map.Entry<String,JSONObject> item:files.entrySet())packages.put(item.getKey(),new File(item.getValue().getString("host")));
+                for(Map.Entry<String,File> item:new TbsInstaller(stage).expand(packages).entrySet()){
+                    hosts.add(item.getValue().getAbsolutePath());names.add(item.getKey().getBytes(DosLibrary.OEM));
+                }
+            }else for (JSONObject file : files.values()) { hosts.add(file.getString("host")); names.add(file.getString("destination").getBytes(DosLibrary.OEM)); }
             String autoexec = new String(Native.dosAutoexec(template.getAbsolutePath()), DosLibrary.OEM).replace("\u001a", "") + "\r\nA:\\NECMOB\\START.BAT\r\n";
-            Native.buildDosDisk(template.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), installedStartup(entry), autoexec.getBytes(DosLibrary.OEM));
+            boolean root = plan.root!=null || plan.extendOnly;
+            Native.buildDosDisk(template.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]),
+                    root ? null : installedStartup(entry), root ? null : autoexec.getBytes(DosLibrary.OEM), root, plan.auxiliary);
+            if (!signature.equals(plan.signature(facts.keySet())+(tbs?"\ntbs-shell-v1":""))) throw new IOException("准备期间源盘发生变化，请重新识别");
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
-            Library.Disk installed = new Library.Disk("游戏硬盘 · FreeDOS(98)", target);
+            Library.Disk installed = new Library.Disk("游戏硬盘 · "+plan.describe(), target);
             game.media.add(installed);
-            game.generatedMedia.put(target.getName(), new GameLibrary.GeneratedMedia("installed", "freedos", 2, signature));
-            applyInstalled(game, installed, entry, facts.size());
+            game.generatedMedia.put(target.getName(), new GameLibrary.GeneratedMedia("installed", "freedos", HdiBuildPlan.VERSION, signature));
+            applyInstalled(game, installed, plan);
         } finally {
             temporary.delete();
             File[] staged = stage.listFiles();
@@ -342,14 +355,16 @@ final class BootEnvironment {
         library.updateGame(game.id, current -> current.generatedMedia.put(hard.file,
                 new GameLibrary.GeneratedMedia(record.role, record.template, 2, record.configuration)));
     }
-    private void applyInstalled(GameLibrary.Game game, Library.Disk disk, String entry, int disks) {
+    private void applyInstalled(GameLibrary.Game game, Library.Disk disk, HdiBuildPlan plan) {
         game.first = game.second = ""; game.firstIndex = game.secondIndex = 0;
         game.hardDisk = disk.file.getName(); game.bootDevice = "hdd";
-        game.startupEntry = entry; game.startupInstance = disk.file.getName(); game.startupReady = true;
-        game.startupHint = "已将 " + disks + " 张 DOS 数据盘整理为游戏硬盘 · " + entry;
+        game.roles.put(disk.file.getName(),"游戏硬盘");
+        game.startupEntry = plan.entry; game.startupInstance = disk.file.getName(); game.startupReady = true;
+        game.startupHint = "已校验 FreeDOS(98) 硬盘 · "+plan.describe();
     }
     private void apply(GameLibrary.Game game, Library.Disk boot, Library.Disk data, String command, String system) {
         game.first = boot.file.getName();
+        game.roles.put(boot.file.getName(),"系统盘");
         if (GameLibrary.hardDisk(data)) {
             game.hardDisk = data.file.getName();
             game.second = "";

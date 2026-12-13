@@ -47,6 +47,8 @@ public final class MainActivity extends ComponentActivity {
     private boolean busy;
     private Library.Disk exporting;
     private String resourceGameId;
+    private String pendingGame;
+    private int pendingPlatform;
     private final Deque<GameImport> imports=new ArrayDeque<>();
     private boolean renameImport;
     private int importCount, importedDisks;
@@ -190,15 +192,22 @@ public final class MainActivity extends ComponentActivity {
         } else if (game.startupReady) launch(game, LaunchMedia.defaults(game), false);
         else ui.openLaunch(game, false);
     }
-    void prepareStartup(GameLibrary.Game game, String system, String memory, String source, String entry, boolean defaults) {
+    void prepareStartup(GameLibrary.Game game, String system, String memory, String source, String entry, String auxiliary, boolean defaults) {
         GameLibrary selected = games;
-        perform("正在准备启动环境…", () -> selected.prepareStartup(game.id, system, memory, source, entry), prepared -> ui.openLaunch(prepared, defaults));
+        perform("正在准备启动环境…", () -> selected.prepareStartup(game.id, system, memory, source, entry,auxiliary,true), prepared -> ui.openLaunch(prepared, defaults));
     }
     void launch(GameLibrary.Game displayed, LaunchMedia media, boolean remember) {
         launch(displayed, media, remember, -1);
     }
     void continueSession(GameLibrary.Game game) { launch(game, null, false, StateSlots.AUTO); }
-    void playFromDesktop(GameLibrary.Game game) {
+    StateSlots slotsFor(GameLibrary.Game game) { return new StateSlots(games.directory(game)); }
+    void loadFromLibrary(GameLibrary.Game game, int slot) {
+        if (busy || slot < StateSlots.AUTO || slot > StateSlots.QUICK) return;
+        if (slot == StateSlots.AUTO) { continueSession(game); return; }
+        ui.showChoices("读取"+StateSlots.title(slot)+"？", new String[]{"读取存档 · 退出时更新自动会话","取消"},-1,
+                which -> { if(which==0) launch(game,null,false,slot); });
+    }
+    void playOrContinue(GameLibrary.Game game) {
         if(hasSession(game.id))continueSession(game);else startFresh(game);
     }
     void restartGame(GameLibrary.Game game) {
@@ -405,12 +414,55 @@ public final class MainActivity extends ComponentActivity {
     }
     void gameAction(GameLibrary.Game game, String action) {
         if (busy) return;
+        GameLibrary selected=games;
         switch (action) {
+            case "append":
+                pendingGame=game.id; pendingPlatform=platform;
+                ui.showChoices("补充磁盘 · 已有文件不会被替换",new String[]{"选择镜像或 ZIP","重新扫描文件夹"},-1,i->{
+                    if(i==0)chooseFile(71,true);
+                    else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),72);
+                });break;
+            case "inventory":
+                perform("正在核对盘组…",()->selected.analyze(game.id),updated->{
+                    String detail=updated.startupHint+"\n\n"+updated.diagnostic+"\n\n"+updated.lastMachineInfo;
+                    ui.showDocument("启动诊断",detail);
+                });break;
+            case "memory":
+                perform("正在检查内存需求…",()->selected.analyze(game.id),updated->{
+                    new AlertDialog.Builder(this).setTitle("建议扩展内存 "+updated.memoryMb+" MB")
+                        .setMessage(updated.memoryReason+"\n开启快速内存检查。仅下次冷启动使用，保留原即时档配置。")
+                        .setPositiveButton("应用建议",(d,w)->perform("保存中…",()->{
+                            selected.updateGame(game.id,g->{
+                                g.machineOptions.put("np2kai_ExMemory",Integer.toString(updated.memoryMb));
+                                g.machineOptions.put("np2kai_FastMC","ON");
+                            });return true;
+                        },ok->setProgress("已应用内存建议"))).setNegativeButton("取消",null).show();
+                });break;
+            case "backup":
+                pendingGame=game.id;pendingPlatform=platform;
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,game.name.replaceAll("[\\\\/:*?\"<>|]","_")+".necsave"),73);
+                break;
+            case "album": GameAlbum.open(this,selected.directory(game),()->new AlertDialog.Builder(this));break;
+            case "layout": ToolRing.edit(this,selected.directory(game),platform,()->new AlertDialog.Builder(this),()->setProgress("本游戏布局已保存"));break;
             case "font": fontSettings(game); break;
             case "files": files(game); break;
             case "encoding": repairNames(game); break;
             case "remove": remove(game); break;
         }
+    }
+    void restoreBackup(){
+        pendingPlatform=platform;
+        new AlertDialog.Builder(this).setTitle("恢复 PC-"+platform+" 游戏备份")
+            .setMessage("仅恢复自己创建的可信备份。将添加为新副本，保留原游戏。")
+            .setPositiveButton("选择 .necsave",(d,w)->chooseFile(74,false)).setNegativeButton("取消",null).show();
+    }
+    void organize(GameLibrary.Game game,boolean favorite,String category){
+        GameLibrary selected=games;
+        perform("保存收藏与分类…",()->{
+            selected.updateGame(game.id,g->{g.favorite=favorite;g.category=category.trim();});
+            return true;
+        },ok->setProgress("已更新收藏与分类"));
     }
     private void files(GameLibrary.Game game) {
         String[] labels = game.media.stream().map(disk -> disk.name + (disk.titles.size() > 1 ? "（含 " + disk.titles.size() + " 张盘）" : "") +
@@ -556,7 +608,7 @@ public final class MainActivity extends ComponentActivity {
             ui.playerReturned(); refresh();
             if (data != null && data.hasExtra("restoreSlot")) {
                 String id = data.getStringExtra("gameId"); int slot = data.getIntExtra("restoreSlot", -1);
-                if (slot >= 0 && slot <= StateSlots.BEFORE_RESTART) {
+                if (slot >= 0 && slot <= StateSlots.LAST_SLOT) {
                     Handler handler = new Handler(Looper.getMainLooper());
                     long deadline = android.os.SystemClock.uptimeMillis() + 5000;
                     handler.post(new Runnable() {
@@ -582,6 +634,23 @@ public final class MainActivity extends ComponentActivity {
         }
         if (result != RESULT_OK || data == null) return;
         GameLibrary selected = games;
+        if(request>=71 && request<=74){
+            String id=pendingGame;
+            int target=pendingPlatform;
+            if(platform!=target || (id==null && request!=74)){error(new IOException("游戏选择已失效，请重新选择"));return;}
+            Uri uri=data.getData();
+            if(request<=72){
+                List<Uri> chosen=uris(data);
+                perform("正在追加磁盘并重新识别…",()->selected.append(id,chosen,request==72),
+                    g->ui.showDocument("盘组已更新",g.startupHint+"\n\n"+g.diagnostic));
+            }else if(uri!=null && request==73){
+                perform("正在导出完整游戏…",()->{GameBackup.export(this,target,id,uri);return true;},
+                    ok->Toast.makeText(this,"游戏备份已导出",Toast.LENGTH_LONG).show());
+            }else if(uri!=null){
+                perform("正在校验并恢复游戏…",()->GameBackup.restore(this,target,uri),g->{ui.importFinished();ui.openManagement(g);});
+            }
+            return;
+        }
         if(request==22 || request==21){
             List<Uri> locations = uris(data);
             int target=platform;
@@ -633,7 +702,7 @@ public final class MainActivity extends ComponentActivity {
         if (!isFinishing()) ui.showError(exception.getMessage());
     }
     private void help() {
-        ui.showDocument("开始游玩", "在顶部切换 PC-88 或 PC-98，通过“添加游戏”导入镜像、游戏文件夹或 ZIP。多盘游戏可一次选择多张镜像。PC-98 也支持 DOS 游戏目录与 ZIP。\n\n最近启动卡片可继续上次会话。列表播放按钮启动游戏，已有会话时可选择继续或重新启动。点击游戏名称或省略号进入游戏管理，调整名称、机器、音量、启动环境与盘位，或导出磁盘。\n\n展开游玩工具球可使用 Esc、快速存档和快速读档。菜单提供六个手动槽，退出和切到后台时自动保存独立会话槽。滑动先输入一次方向，保持触摸 420 毫秒后持续按住，松手释放。\n\n游戏库显示累计游玩时间，暂停、菜单和后台时间排除。设置中的“数据占用与清理”可查看空间明细并清理导入残留。");
+        ui.showDocument("开始游玩", "在顶部切换 PC-88 或 PC-98，通过“添加游戏”导入镜像、游戏文件夹或 ZIP。多盘游戏可一次选择多张镜像。PC-98 也支持 DOS 游戏目录与 ZIP。\n\n进度页可以浏览存档、继续上次会话。点击游戏名称进入详情，在磁盘页调整启动环境，在配置页设置机器和按键，在资料页备份游戏。管理页集中显示待配置游戏、备份恢复和存储清理。\n\n展开游玩工具球可使用 Esc、快速存档和快速读档。菜单提供六个手动槽，退出和切到后台时自动保存独立会话槽。滑动先输入一次方向，保持触摸 420 毫秒后持续按住，松手释放。\n\n游戏库显示累计游玩时间，暂停、菜单和后台时间排除。设置中的“数据占用与清理”可查看空间明细并清理导入残留。");
     }
     private void licenses() {
         try {

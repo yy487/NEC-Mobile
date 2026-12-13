@@ -11,7 +11,7 @@ parser.add_argument('--ndk', type=Path, default=root / '.cache/android-sdk/ndk/2
 args = parser.parse_args()
 ndk = args.ndk
 source = root / 'third_party/np2kai-source'
-subprocess.run([sys.executable, '-X', 'utf8', root / 'scripts/prepare_np2kai.py'], check=True)
+subprocess.run([sys.executable, '-X', 'utf8', root / 'scripts/verify_cores.py', 'np2kai-source'], check=True)
 command = [ndk / ('ndk-build.cmd' if os.name == 'nt' else 'ndk-build'),
     'NDK_PROJECT_PATH=' + root.as_posix(),
     'APP_BUILD_SCRIPT=' + (source / 'jni/Android.mk').as_posix(),

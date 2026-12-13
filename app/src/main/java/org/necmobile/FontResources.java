@@ -172,11 +172,23 @@ final class FontResources {
             if (data != null) break;
             for (Candidate candidate : candidates(source, false)) {
                 if (candidate.id.equals(selected)) continue;
-                try { data = normalized(candidate.id); break; } catch (IOException ignored) { }
+                try { data = normalized(candidate.id); break; }
+                catch (IOException invalid) {
+                    if(source.equals("game") && warning.isEmpty())
+                        warning="配套字库 "+candidate.name+" 无法使用，已回退 · "+invalid.getMessage();
+                }
             }
         }
         if (data == null) throw new IOException("没有可用的 PC-98 字库");
         String filename = bitmapHeader(data) ? "font.bmp" : "font.rom";
+        if(warning.isEmpty() && (selected==null || selected.isEmpty()) && candidates("game",false).size()>1)
+            warning="发现多份游戏字库，若显示异常请在游戏管理手选对应版本";
+        if(warning.isEmpty() && filename.equals("font.bmp")){
+            int start=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(10);
+            boolean blank=true;
+            for(int i=start+1;i<start+524288;i++)if(data[i]!=data[start]){blank=false;break;}
+            if(blank)warning="当前 BMP 字库的点阵完全重复，请核对汉化字库";
+        }
         runtime.mkdirs();
         write(new ByteArrayInputStream(data), new File(runtime, filename));
         File markers = new File(runtime, ".prepared-fonts"); markers.mkdirs();

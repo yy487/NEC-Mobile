@@ -13,6 +13,16 @@ final class Native {
     static native void audioChanged();
     static native boolean checkSoundFont(String path);
     static native String state(String folder, boolean load);
+    static native String checkpoint(String folder);
+    static native void speed(int percent);
+    static native byte[] dosAccess();
+    private static native int[] framePixels();
+    static android.graphics.Bitmap frameBitmap(){
+        int[] pixels=framePixels();
+        return pixels==null ? null : android.graphics.Bitmap.createBitmap(pixels,2,pixels[0],pixels[0],pixels[1],android.graphics.Bitmap.Config.ARGB_8888);
+    }
+    static native byte[][] snapshotInfo(String folder, String owner, int platform);
+    static native boolean hostSetting(String key);
     static native String memory(int action, long[] arguments);
     static native void memorySearch(boolean cancel);
     static native void reset();
@@ -37,6 +47,7 @@ final class Native {
                                      String[] driverFiles, byte[][] driverNames, byte[] label) throws java.io.IOException;
     static native byte[] dosAutoexec(String path) throws java.io.IOException;
     static native void updateInstalledStartup(String disk, byte[] previous, byte[] replacement) throws java.io.IOException;
-    static native void buildDosDisk(String template, String output, String[] hostFiles, byte[][] dosNames, byte[] startup, byte[] autoexec) throws java.io.IOException;
+    static native void buildDosDisk(String template, String output, String[] hostFiles, byte[][] dosNames,
+                                    byte[] startup, byte[] autoexec, boolean root, boolean auxiliary) throws java.io.IOException;
     static native void stop();
 }

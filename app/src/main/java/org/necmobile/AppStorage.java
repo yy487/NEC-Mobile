@@ -95,7 +95,7 @@ final class AppStorage {
             for (Library.Disk disk:game.media) references.put(disk.file.getCanonicalFile(),"");
             Set<String> retained=new HashSet<>();
             boolean healthy=true;
-            for(int slot=0;slot<=StateSlots.BEFORE_RESTART;slot++) {
+            for(int slot=0;slot<=StateSlots.LAST_SLOT;slot++) {
                 try {
                     File saved=slots.folder(slot);
                     if(saved!=null) {
@@ -262,7 +262,7 @@ final class AppStorage {
         GameLibrary.Game game=new GameLibrary(context,row.platform).find(row.gameId);
         if(game==null) throw new IOException("游戏已移除"); return game;
     }
-    private static void requireStopped(Context context) throws IOException {
+    static void requireStopped(Context context) throws IOException {
         android.app.ActivityManager manager=(android.app.ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
         List<android.app.ActivityManager.RunningAppProcessInfo> processes=manager.getRunningAppProcesses();
         if(processes==null || processes.stream().anyMatch(p->p.processName.equals(context.getPackageName()+":emulation")))

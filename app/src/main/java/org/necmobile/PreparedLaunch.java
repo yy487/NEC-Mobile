@@ -19,6 +19,10 @@ final class PreparedLaunch {
         LaunchMedia.Ref first = media.hardDisk != null ? media.hardDisk : media.floppyA;
         intent.putExtra("platform", platform); intent.putExtra("mode", game.mode);
         intent.putExtra("gameId", game.id); intent.putExtra("gameName", game.name);
+        intent.putExtra("mouseHint",game.suggestMouse);
+        intent.putExtra("expectedBitmap",platform==98 && new File(directory,"np2kai/font.bmp").isFile());
+        intent.putExtra("speed","ON".equals(game.machineOptions.get("host_fullspeed"))?0:
+                Integer.parseInt(game.machineOptions.getOrDefault("host_speed","100")));
         intent.putExtra("directory", directory.getAbsolutePath());
         intent.putExtra("resourceWarning", warning);
         intent.putExtra("shortDirections", platform == 98 && !"8".equals(game.machineOptions.get("startup_direction_frames")));

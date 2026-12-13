@@ -87,6 +87,10 @@ public final class CoreFeatureCheck extends Instrumentation {
                 Native.audioChanged(); SystemClock.sleep(700);
                 Native.pause(true); SystemClock.sleep(150); Native.pause(false); SystemClock.sleep(700);
                 check(frames.get()>before+60,"continue emulation after output rebuild and pause/resume");
+                if("yes".equals(arguments.getString("history"))) {
+                    Native.pause(true);
+                    report.append(HistoryCheck.run(slots));
+                }
             }
             Native.stop(); Native.surface(null);
             File output=new File(getTargetContext().getFilesDir(),"check024/report-"+platform+(arguments.getString("midi","").equals("yes") ? "-midi" : "")+".txt");

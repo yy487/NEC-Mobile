@@ -6,4 +6,9 @@
         </receiver>
     </application>
     <instrumentation android:name="org.necmobile.CoreFeatureCheck" android:targetPackage="org.necmobile" />
+    <instrumentation android:name="org.necmobile.BootFeatureCheck" android:targetPackage="org.necmobile" />
+    <instrumentation android:name="org.necmobile.BootPlaybackCheck" android:targetPackage="org.necmobile" />
+    <instrumentation android:name="org.necmobile.BackupFeatureCheck" android:targetPackage="org.necmobile" />
+    <instrumentation android:name="org.necmobile.MediaFeatureCheck" android:targetPackage="org.necmobile" />
+    <instrumentation android:name="org.necmobile.ExtrasCheck" android:targetPackage="org.necmobile" />
 </manifest>

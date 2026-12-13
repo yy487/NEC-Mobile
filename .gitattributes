@@ -1,2 +1,4 @@
 /third_party/** -text
+/third_party/np2kai-source/i386c/ia32/instructions/ctrl_trans.c whitespace=cr-at-eol
+/third_party/np2kai-source/sdl/libretro/libretro.c whitespace=cr-at-eol
 /app/src/main/assets/licenses/** -text

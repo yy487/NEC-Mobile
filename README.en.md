@@ -6,10 +6,10 @@
 
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-**v1.2 stable release**, for **ARM64 devices running Android 8.0 or later**.
+**v1.3 stable release**, for **ARM64 devices running Android 8.0 or later**.
 
-- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-builtin-bios-arm64.apk)
-- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
+- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
+- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -20,7 +20,7 @@ Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and 
 - Six manual save-state slots per game, plus separate quick-save and automatic session slots.
 - SF2 MIDI synthesis and audio recovery after backgrounding or output-device changes.
 - A dark-green Compose / Material 3 interface with platform switching, a recent-game card, game management, and launch-media sheets.
-- The **最近更新** tab displays current and historical release notes, copied from CHANGELOG during the build.
+- Open **设置 → 最近更新** for release notes and update checks.
 - An independent automatic session slot, speed and aspect controls, and phone audio settings.
 - Import PC-98 DOS folders into private HDI disks and use ANEX86, FREECG98, or NP2 BMP fonts. The bundled-BIOS APK also provides N88-BASIC.
 
@@ -51,9 +51,13 @@ Menu labels below match the app's Chinese interface.
 1. Install the APK and use the top **PC-88 / PC-98** selector. The app remembers the last platform.
 2. The app prepares default boot firmware and fonts. The bundled-BIOS APK also prepares N88-BASIC. Import game-specific firmware through **设置 → 系统 ROM / 字库**, or include it in the game's folder or ZIP.
 3. In **添加游戏**, use **选文件** for disk images or ZIPs and **选文件夹** for a game directory. Select a game's loose disks together. Enable **导入前修改游戏名** before picking a source to enter your own title.
-4. Use the list's play button to start, then choose resume or restart when a session exists. Tap a title or its menu to manage the game. Edit **启动环境与盘位** for PC-98, or **默认盘位** for PC-88. Floppy A, floppy B, and the hard disk have independent slots and a selectable boot device.
+4. Tap Play to start or resume a game. Tap its title and open **磁盘** to configure the boot drive, floppy A, floppy B and the hard disk.
 
-The app stores game progress in imported disk copies. The recent-game card offers resume or startup.
+In v1.3, **进度** shows session previews and save slots. Open **管理** to add missing disks, restore a game backup or review storage. Tap a title to see the overview, media, settings and files for that game.
+
+Import a complete PC-98 disk set together. The app can prepare a separate writable HDI when the startup files and dependencies are known. It can unpack the verified ten-disk edition of *Tokyo Twilight Busters*. Other installers may need manual installation. Keep the original drive layout for custom boot disks. The [guide](https://yy487.github.io/NEC-Mobile/en/docs/) covers installation and diagnostics.
+
+Rewind is optional and uses up to six checkpoints about ten seconds apart. Loading a state leaves disk writes intact. Stop the game and use **资料 → 备份完整游戏** to save its disks, states and settings to a private `.necsave` file.
 
 | Platform | Accepted disk formats |
 | --- | --- |
@@ -61,7 +65,7 @@ The app stores game progress in imported disk copies. The recent-game card offer
 | PC-98 floppy | D88, 88D, D98, 98D, FDI, NFD (R0/R1), XDF, HDM |
 | PC-98 hard disk | HDI, NHD, HDD, THD, loaded through the boot configuration |
 
-**游戏管理** provides renaming, machine and sound settings, disk export, and removal. For a cover, use a PNG, JPEG, or WebP image named `cover`, `folder`, `front`, or `title`. You can also capture the current game screen through **菜单 → 更多设置 → 将当前画面设为封面**.
+Game details let you rename a game, adjust the machine and audio, export disks or remove the game. For a cover, use a PNG, JPEG, or WebP image named `cover`, `folder`, `front`, or `title`. You can also capture the current game screen through **菜单 → 截图 / 相册 / 画面 → 将当前画面设为封面**.
 
 ## Controls
 

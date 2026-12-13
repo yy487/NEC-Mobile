@@ -18,7 +18,7 @@ build = ROOT / 'work/build-arm64'
 def run(*command):
     subprocess.run([str(value) for value in command], cwd=ROOT, check=True)
 
-run(sys.executable, '-X', 'utf8', ROOT / 'scripts/prepare_m88.py')
+run(sys.executable, '-X', 'utf8', ROOT / 'scripts/verify_cores.py', 'm88')
 run(sys.executable, '-X', 'utf8', ROOT / 'scripts/build_np2kai.py', '--ndk', ndk)
 generator = 'MinGW Makefiles' if os.name == 'nt' else 'Unix Makefiles'
 command = [args.cmake, '-S', ROOT / 'native', '-B', build, '-G', generator,

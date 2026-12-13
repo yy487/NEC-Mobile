@@ -25,3 +25,5 @@ The M88 and FMGEN terms require attribution, publication of the applicable sourc
 NP2kai retains additional notices for CPU implementations, FM synthesis, SoftFloat, DOSBox-derived code, and other included components. These notices are provided with their source files and in the application's license directory. [Application license directory](app/src/main/assets/licenses/)
 
 NEC Mobile's NP2kai changes include real floppy control and media status, state-file results, MIDI forwarding, complete sound BIOS loading and interrupt return handling, a sound BIOS switch, font-format reporting and translated-font handling, and NFD signature detection and read bounds. The modified source and preparation script accompany this release. [Preparation script](scripts/prepare_np2kai.py)
+
+Version 1.3 also adds a bounded, local trace of selected real-mode DOS file operations in the NP2kai interrupt and libretro paths. The [trace implementation](third_party/np2kai-source/sdl/libretro/nec_dos_trace.h) ships with the modified core sources.

@@ -241,6 +241,9 @@ static bool openCore(const char* directory, const char* disk, const char* second
 #define LOAD(name) p_##name = reinterpret_cast<decltype(p_##name)>(dlsym(library, #name)); if (!p_##name) { closeCore(); return false; }
     RETRO_FUNCTIONS(LOAD)
 #undef LOAD
+    using AttachTrace=void(*)(decltype(NecHost::dosFile));
+    auto attach=reinterpret_cast<AttachTrace>(dlsym(library,"necmobile_dos_sink"));
+    if(attach)attach(host.dosFile);
     setFloppy = reinterpret_cast<decltype(setFloppy)>(dlsym(library, "necmobile_set_floppy"));
     if (!setFloppy) { host.message("This PC-98 core lacks real floppy control"); closeCore(); return false; }
     saveMachine = reinterpret_cast<decltype(saveMachine)>(dlsym(library,"necmobile_save_state"));
@@ -360,7 +363,8 @@ static bool loadState(const char* path) {
 static size_t memory(NecMemoryRegion* regions, size_t capacity) {
     return memoryRegions ? memoryRegions(regions, capacity) : 0;
 }
-extern "C" const NecCore* nec_core() {
-    static const NecCore api{"NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory};
+extern "C" const NecCore* nec_core_v1() {
+    static const NecCore api{NEC_CORE_ABI,sizeof(NecCore),98,NEC_HARD_DISK|NEC_VERIFY_FLOPPY,
+        "NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory};
     return &api;
 }

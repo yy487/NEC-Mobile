@@ -30,6 +30,11 @@ final class GameLibrary {
         String startupPolicy = "auto", startupSystem = "auto", startupEntry = "", startupInstance = "", startupHint = "";
         String hardDisk = "", bootDevice = "auto", startupSource = "", startupMemory = "none";
         boolean startupReady;
+        String auxiliaryDrive="auto", confirmedDisk="";
+        String diagnostic="", userDisk="", memoryReason="", category="";
+        boolean favorite, suggestMouse;
+        int memoryMb;
+        final Map<String,String> roles=new LinkedHashMap<>();
         int startupPlanVersion;
         final Map<String, GeneratedMedia> generatedMedia = new LinkedHashMap<>();
         int mode, firstIndex, secondIndex;
@@ -107,8 +112,10 @@ final class GameLibrary {
         if (!file.exists() && !new File(file + ".bak").exists()) return migrate();
         JSONArray array = new JSONArray(new String(storage().readFully(), StandardCharsets.UTF_8));
         List<Game> result = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            JSONObject row = array.getJSONObject(i);
+        for (int i=0;i<array.length();i++) result.add(readGame(array.getJSONObject(i)));
+        return result;
+    }
+    Game readGame(JSONObject row) throws Exception {
             Game game = new Game(); game.id = row.getString("id");
             if (!game.id.matches("[0-9a-f-]{36}")) throw new IOException("游戏记录无效");
             game.name = row.getString("name"); game.source = row.optString("source");
@@ -130,6 +137,12 @@ final class GameLibrary {
             game.startupSource = row.optString("startupSource"); game.startupMemory = row.optString("startupMemory", "none");
             game.startupReady = row.optBoolean("startupReady", !game.first.isEmpty());
             game.startupPlanVersion = row.optInt("startupPlanVersion", 0);
+            game.auxiliaryDrive=row.optString("auxiliaryDrive","auto");
+            game.confirmedDisk=row.optString("confirmedDisk","");
+            game.favorite=row.optBoolean("favorite"); game.category=row.optString("category");
+            game.diagnostic=row.optString("diagnostic");game.userDisk=row.optString("userDisk");
+            game.memoryMb=row.optInt("memoryMb");game.memoryReason=row.optString("memoryReason");
+            game.suggestMouse=row.optBoolean("suggestMouse");
             JSONObject settings=row.optJSONObject("machineOptions");
             if (settings!=null) for (MachineOptions.Option option : MachineOptions.all(platform)) {
                 String value=settings.optString(option.key,null);
@@ -145,6 +158,7 @@ final class GameLibrary {
                     for (int j = 0; j < stored.length(); j++) titles.add(stored.getString(j));
                 else titles.addAll(platform == 88 && image.isFile() ? D88.titles(image) : Collections.singletonList(""));
                 game.media.add(new Library.Disk(disk.getString("name"), image, titles));
+                if (disk.has("role")) game.roles.put(image.getName(),disk.getString("role"));
                 JSONObject generated = disk.optJSONObject("generated");
                 if (generated != null) game.generatedMedia.put(image.getName(), new GeneratedMedia(
                         generated.getString("role"), generated.getString("template"), generated.optInt("version", 1), generated.optString("configuration")));
@@ -153,13 +167,9 @@ final class GameLibrary {
             if (platform == 88 && !row.has("firstIndex") && game.second.isEmpty() && game.disk(game.first) != null && game.disk(game.first).titles.size() > 1) {
                 game.second = game.first; game.secondIndex = 1;
             }
-            result.add(game);
-        }
-        return result;
+            return game;
     }
-    private void write(List<Game> games) throws Exception {
-        JSONArray array = new JSONArray();
-        for (Game game : games) {
+    JSONObject gameRow(Game game) throws Exception {
             JSONObject row = new JSONObject();
             row.put("id", game.id); row.put("name", game.name); row.put("source", game.source);
             row.put("first", game.first); row.put("second", game.second);
@@ -175,11 +185,18 @@ final class GameLibrary {
             row.put("startupEntry", game.startupEntry); row.put("startupInstance", game.startupInstance);
             row.put("startupHint", game.startupHint); row.put("startupReady", game.startupReady);
             row.put("startupPlanVersion", game.startupPlanVersion);
+            row.put("auxiliaryDrive",game.auxiliaryDrive);
+            row.put("confirmedDisk",game.confirmedDisk);
+            row.put("favorite",game.favorite);row.put("category",game.category);
+            row.put("diagnostic",game.diagnostic);row.put("userDisk",game.userDisk);
+            row.put("memoryMb",game.memoryMb);row.put("memoryReason",game.memoryReason);
+            row.put("suggestMouse",game.suggestMouse);
             row.put("startupSource", game.startupSource); row.put("startupMemory", game.startupMemory);
             JSONArray media = new JSONArray();
             for (Library.Disk disk : game.media) {
                 JSONObject entry = new JSONObject(); entry.put("name", disk.name); entry.put("path", relative(disk.file));
                 entry.put("titles", new JSONArray(disk.titles));
+                entry.put("role",game.roles.get(disk.file.getName()));
                 GeneratedMedia generated = game.generatedMedia.get(disk.file.getName());
                 if (generated != null) {
                     JSONObject details = new JSONObject(); details.put("role", generated.role);
@@ -189,8 +206,11 @@ final class GameLibrary {
                 }
                 media.put(entry);
             }
-            row.put("media", media); array.put(row);
-        }
+            return row.put("media",media);
+    }
+    private void write(List<Game> games) throws Exception {
+        JSONArray array = new JSONArray();
+        for (Game game : games) array.put(gameRow(game));
         AtomicFile target = storage(); FileOutputStream out = target.startWrite();
         try { out.write(array.toString(2).getBytes(StandardCharsets.UTF_8)); target.finishWrite(out); }
         catch (Exception error) { target.failWrite(out); throw error; }
@@ -322,6 +342,104 @@ final class GameLibrary {
             catch (Exception error) { game.startupReady = false; game.startupHint = error.getMessage(); }
         }
         save(game); return game;
+    }
+    Game analyze(String id) throws Exception {
+        Game game=find(id);
+        if(game==null || platform!=98)throw new IOException("游戏记录不可用");
+        DiskInventory.analyze(game).apply(game);
+        updateGame(id,current->copyInventory(game,current));
+        return find(id);
+    }
+    private static String digest(File file)throws Exception{
+        java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream input=new FileInputStream(file)){
+            byte[] buf=new byte[65536];int n;
+            while((n=input.read(buf))!=-1)sha.update(buf,0,n);
+        }
+        return android.util.Base64.encodeToString(sha.digest(),android.util.Base64.NO_WRAP);
+    }
+    Game append(String id,List<Uri> selections,boolean folder) throws Exception {
+        AppStorage.requireStopped(context);
+        Game game=find(id);
+        if(game==null)throw new IOException("游戏不存在");
+        Game staged=new Game();
+        List<File> created=new ArrayList<>();
+        Set<String> old=new HashSet<>();
+        for(Library.Disk disk:game.media)old.add(disk.file.getName());
+        try{
+            List<GameImport> plans=GameImport.inspect(context,this,platform,selections,folder);
+            long[] budget=new long[2];
+            for(GameImport item:plans){
+                if(item.folder){
+                    Uri tree=item.sources.get(0);
+                    walk(staged,tree,DocumentsContract.getTreeDocumentId(tree),new HashSet<>(),budget,0);
+                }else if(item.zip){
+                    try(java.util.zip.ZipFile zip=GameImport.openArchive(context,item.sources.get(0),8L<<30)){
+                        Enumeration<? extends ZipEntry> entries=zip.entries();
+                        while(entries.hasMoreElements()){
+                            ZipEntry entry=entries.nextElement();
+                            if(!entry.isDirectory() && image(entry.getName()))
+                                try(InputStream stream=zip.getInputStream(entry)){stageDisk(staged,entry.getName(),stream,budget);}
+                        }
+                    }
+                }else for(Uri location:item.sources){
+                    try(InputStream stream=context.getContentResolver().openInputStream(location)){
+                        stageDisk(staged,legacy.name(location),stream,budget);
+                    }
+                }
+            }
+            if(staged.media.isEmpty())throw new IOException("没有找到可追加的磁盘");
+            Set<String> hashes=new HashSet<>(), names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            for(Library.Disk disk:game.media) {
+                names.add(disk.name);
+                if(!game.generatedMedia.containsKey(disk.file.getName()))hashes.add(digest(disk.file));
+            }
+            File media=new File(directory(game),"media");
+            if(!media.isDirectory() && !media.mkdirs())throw new IOException("无法准备磁盘目录");
+            for(Library.Disk disk:staged.media){
+                if(!hashes.add(digest(disk.file)))continue;
+                if(!names.add(disk.name))throw new IOException("同名磁盘内容不同，未替换 · "+disk.name);
+                if(game.media.size()>=512)throw new IOException("磁盘数量超过上限");
+                File dest=new File(media,disk.file.getName());
+                java.nio.file.Files.move(disk.file.toPath(),dest.toPath());
+                created.add(dest);
+                game.media.add(new Library.Disk(disk.name,dest,disk.titles));
+            }
+            if(created.isEmpty())throw new IOException("这些磁盘已在游戏库中，无需重复添加");
+            boolean prepare=platform==98 && !game.startupReady && "auto".equals(game.startupPolicy);
+            if(prepare){
+                try{new BootEnvironment(context,this).prepare(game,false);}
+                catch(IOException e){game.startupReady=false;game.startupHint=e.getMessage();}
+            }else if(platform==98)DiskInventory.analyze(game).apply(game);
+            updateGame(id,current->{
+                Set<String> present=new HashSet<>();
+                for(Library.Disk disk:current.media)present.add(disk.file.getName());
+                if(!present.equals(old))throw new IOException("磁盘列表有变化，请重新选择");
+                for(Library.Disk disk:game.media)if(!old.contains(disk.file.getName()))current.media.add(disk);
+                current.generatedMedia.putAll(game.generatedMedia);
+                copyInventory(game,current);
+                if(prepare){
+                    current.startupHint=game.startupHint;
+                    current.startupPlanVersion=game.startupPlanVersion;
+                    if(game.startupReady){
+                        LaunchMedia defaults=LaunchMedia.defaults(game);
+                        defaults.validate(current,platform); defaults.applyDefaults(current);
+                        current.startupReady=true; current.startupEntry=game.startupEntry;
+                        current.startupInstance=game.startupInstance;
+                    }
+                }
+            });
+        }catch(Exception error){
+            for(Library.Disk disk:game.media)if(!old.contains(disk.file.getName()))disk.file.delete();
+            for(File dest:created)dest.delete();
+            throw error;
+        }finally{if(directory(staged).isDirectory())deleteTree(directory(staged));}
+        return find(id);
+    }
+    private void stageDisk(Game staged,String name,InputStream input,long[] budget)throws Exception{
+        if(input==null || ++budget[0]>512)throw new IOException("磁盘无法读取或数量超限");
+        budget[1]+=addFile(staged,name,input,new HashSet<>());
+        if(budget[1]>8L<<30)throw new IOException("本次追加超过 8 GiB");
     }
     Game importZip(Uri uri) throws Exception { return importZip(uri,null); }
     Game importZip(Uri uri, String title) throws Exception {
@@ -475,7 +593,7 @@ final class GameLibrary {
         }
         if (!game.firmwareRevision.isEmpty()) configuration += "firmware_revision=" + game.firmwareRevision + "\n";
         if (configuration.contains("midi_enabled=ON\n")) {
-            File soundfont=new SoundFonts(context).prepareSelected();
+            File soundfont=GameBackup.soundFont(context,directory(game));
             configuration+="midi_soundfont="+soundfont.getAbsolutePath()+"\n";
         }
         FileOutputStream output=settings.startWrite();
@@ -498,14 +616,14 @@ final class GameLibrary {
         return prepareStartup(id, system, game.startupMemory, game.startupSource, game.startupEntry);
     }
     Game prepareStartup(String id, String system, String memory, String source, String entry) throws Exception {
-        return prepareStartup(id, system, memory, source, entry, true);
+        return prepareStartup(id, system, memory, source, entry, null,true);
     }
     Game refreshStartup(String id) throws Exception {
         Game game = find(id);
         if (game == null) throw new IOException("找不到本游戏记录");
-        return prepareStartup(id, game.startupSystem, game.startupMemory, game.startupSource, game.startupEntry, false);
+        return prepareStartup(id, game.startupSystem, game.startupMemory, game.startupSource, game.startupEntry, null,false);
     }
-    private Game prepareStartup(String id, String system, String memory, String source, String entry, boolean force) throws Exception {
+    Game prepareStartup(String id, String system, String memory, String source, String entry, String auxiliary, boolean force) throws Exception {
         Game work = find(id);
         if (work == null) throw new IOException("找不到本游戏记录");
         if (platform != 98) throw new IOException("DOS 启动环境用于 PC-98");
@@ -513,11 +631,24 @@ final class GameLibrary {
         work.startupPolicy = system.equals("existing") ? "existing" : "auto";
         work.startupSystem = system.equals("existing") ? "auto" : system;
         work.startupMemory = memory; work.startupSource = source; work.startupEntry = entry.trim();
+        if(auxiliary!=null) {
+            if(!Arrays.asList("auto","on","off").contains(auxiliary))throw new IOException("无效的辅助盘选择");
+            work.auxiliaryDrive=auxiliary;
+        }
         Set<String> previous = new HashSet<>();
         for (Library.Disk disk : work.media) previous.add(disk.file.getName());
         try {
-        if (system.equals("existing")) work.startupReady = !work.first.isEmpty() || !work.hardDisk.isEmpty();
-        else new BootEnvironment(context, this).prepare(work, force);
+        if (system.equals("existing")) {
+            work.startupReady = !work.first.isEmpty() || !work.hardDisk.isEmpty();
+            work.startupHint="使用现有盘位";
+        }
+        else try {
+            new BootEnvironment(context, this).prepare(work, force);
+            if(force && !work.startupReady)throw new IOException(work.startupHint);
+        } catch(Exception failure) {
+            if(force)throw failure;
+            work.startupReady=false; work.startupHint=failure.getMessage();
+        }
         updateGame(id, current -> {
             for (Library.Disk disk : work.media) if (!previous.contains(disk.file.getName()) && work.generatedMedia.containsKey(disk.file.getName()) && current.disk(disk.file.getName()) == null)
                 current.media.add(disk);
@@ -533,12 +664,19 @@ final class GameLibrary {
             current.startupHint = work.startupHint; current.startupReady = work.startupReady;
             current.startupSource = work.startupSource; current.startupMemory = work.startupMemory;
             current.startupPlanVersion = work.startupPlanVersion;
+            current.auxiliaryDrive=work.auxiliaryDrive;
+            copyInventory(work,current);
             if (current.startupReady) LaunchMedia.defaults(current).validate(current, platform);
         }); } catch (Exception error) {
             for (Library.Disk disk : work.media) if (!previous.contains(disk.file.getName())) disk.file.delete();
             throw error;
         }
         return find(id);
+    }
+    private static void copyInventory(Game from,Game to){
+        to.roles.clear();to.roles.putAll(from.roles);
+        to.memoryMb=from.memoryMb;to.memoryReason=from.memoryReason;
+        to.diagnostic=from.diagnostic;to.userDisk=from.userDisk;to.suggestMouse=from.suggestMouse;
     }
     Library.Disk createSaveDisk(String id, String name) throws Exception {
         Game game = find(id);

@@ -23,7 +23,8 @@ final class ToolRing {
     private static final Map<String,Binding> all=new LinkedHashMap<>();
     static {
         for(String[] action:new String[][]{{"save","快存"},{"load","快读"},{"disks","换盘"},{"driveA","软驱 A"},{"driveB","软驱 B"},
-                {"states","存读档"},{"keyboard","键盘"},{"input","切换操作"},{"pause","暂停/继续"},{"menu","菜单"}})
+                {"states","存读档"},{"keyboard","键盘"},{"input","切换操作"},{"pause","暂停/继续"},{"menu","菜单"},
+                {"speed","变速"},{"shot","截图"},{"rewind","倒带"},{"undo","撤销读档"},{"previous","上张盘"},{"user","用户盘"}})
             all.put(action[0],new Binding(action[0],action[1],"模拟器操作",-1));
         keys("常用键","Enter Esc 空格 Tab BS Stop Shift Ctrl Alt Kana",13,27,32,9,8,19,304,306,308,302);
         keys("方向与小键盘","↑ ↓ ← →",273,274,276,275);

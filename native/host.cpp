@@ -3,9 +3,9 @@
 #include "midi_synth.h"
 #include "snapshot_meta.h"
 #include <jni.h>
-#include <android/native_window_jni.h>
+#include "host_output.h"
+#include "host_input.h"
 #include <android/log.h>
-#include <aaudio/AAudio.h>
 #include <dlfcn.h>
 #include <algorithm>
 #include <array>
@@ -27,14 +27,12 @@
 #include <unistd.h>
 
 namespace {
-std::mutex windowMutex, statusMutex, commandMutex;
+using output::closeAudio;
+std::mutex statusMutex, commandMutex;
 std::condition_variable wake;
-ANativeWindow* window;
 std::thread worker;
 std::atomic<bool> stopping{false}, paused{false};
-std::atomic<bool> frameReceived{false};
 std::atomic<bool> workerRunning{false};
-std::atomic<bool> audioDisconnected{false};
 std::atomic<bool> guestMouseActive{false};
 std::string status = "Ready";
 std::string startupWarning;
@@ -43,29 +41,24 @@ std::string machineInfo;
 std::atomic<int> startState{0};
 std::array<std::string, 2> driveMedia;
 std::array<int, 2> driveIndices{};
-unsigned videoWidth, videoHeight;
-AAudioStream* stream;
-unsigned audioRate;
-unsigned sourceRate, requestedAudioRate, audioBufferMs = 40;
-double hostSpeed = 1.0, resamplePosition = 0;
-bool fullSpeed = false, havePreviousSample = false;
-std::array<int16_t, 2> previousSample{};
-std::vector<int16_t> resampledAudio;
-std::string audioInfo = "Audio output has not started";
-std::atomic<unsigned> videoGeometry{0};
-std::atomic<int> outputDevice{0};
-std::chrono::steady_clock::time_point lastVideo{};
-std::chrono::steady_clock::time_point audioRetry{};
-unsigned outputVolume = 100;
 MidiSynth midiSynth;
-std::vector<int16_t> mixedAudio;
-bool midiReceived=false, midiAudible=false;
-constexpr size_t audioCapacity = 32768;
-std::array<int16_t, audioCapacity * 2> audioBuffer{};
-std::atomic<uint64_t> audioRead{0}, audioWrite{0};
 struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; std::vector<int64_t> numbers; };
 std::deque<Command> commands;
-enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit };
+enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Checkpoint, Speed };
+
+// One short, in-memory trail per session. Preserve OEM bytes up to the Java boundary.
+std::deque<std::string> dosLog;
+void dosFile(unsigned op,const char* name,int result){
+    const char* kind=op==0x3b?"CD":op==0x3c?"CREATE":op==0x41?"DELETE":op==0x4b?"EXEC":
+                     op==0x4e?"FIND":op==0x43?"ATTR":op==0x56?"RENAME":"OPEN";
+    std::string base=std::string(kind)+" "+name;
+    std::lock_guard<std::mutex> lock(statusMutex);
+    if(result>=0 && !dosLog.empty() && dosLog.back()==base)dosLog.pop_back();
+    if(result>=0)base+=result==0?" [OK]":" [DOS "+std::to_string(result)+"]";
+    if(!dosLog.empty() && dosLog.back()==base)return;
+    if(dosLog.size()>=96)dosLog.pop_front();
+    dosLog.emplace_back(std::move(base));
+}
 
 void message(const char* text) {
     if (!text) return;
@@ -78,128 +71,6 @@ void message(const char* text) {
     }
     // Old M88 messages may contain CP932. NewStringUTF must receive valid UTF-8.
     for (char& byte : status) if (static_cast<unsigned char>(byte) >= 128) byte = '?';
-}
-aaudio_data_callback_result_t audioCallback(AAudioStream*, void*, void* output, int32_t frames) {
-    auto* destination = static_cast<int16_t*>(output);
-    uint64_t read = audioRead.load(std::memory_order_relaxed);
-    uint64_t write = audioWrite.load(std::memory_order_acquire);
-    if (paused.load(std::memory_order_relaxed) || stopping.load(std::memory_order_relaxed)) {
-        std::fill(destination, destination + frames * 2, 0);
-        audioRead.store(write, std::memory_order_release);
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
-    }
-    size_t available = std::min<uint64_t>(frames, write - read);
-    for (size_t i = 0; i < available; ++i) {
-        destination[i * 2] = audioBuffer[((read + i) % audioCapacity) * 2];
-        destination[i * 2 + 1] = audioBuffer[((read + i) % audioCapacity) * 2 + 1];
-    }
-    std::fill(destination + available * 2, destination + frames * 2, 0);
-    audioRead.store(read + available, std::memory_order_release);
-    return AAUDIO_CALLBACK_RESULT_CONTINUE;
-}
-void closeAudio() {
-    if (stream) { AAudioStream_requestStop(stream); AAudioStream_close(stream); }
-    stream = nullptr;
-    audioRate = 0;
-    sourceRate = 0; resamplePosition = 0; havePreviousSample = false;
-    audioRead.store(0);
-    audioWrite.store(0);
-}
-void audioError(AAudioStream*, void*, aaudio_result_t) {
-    // AAudio forbids closing the stream from its error callback.
-    audioDisconnected.store(true, std::memory_order_release);
-}
-void audio(const int16_t* samples, size_t frames, unsigned rate) {
-    // Advance synthesis even while an output device is being rebuilt.
-    if (midiSynth.enabled()) {
-        mixedAudio.resize(frames*2); midiSynth.mix(samples,mixedAudio.data(),frames,rate);
-        if (!midiAudible && !std::equal(samples,samples+frames*2,mixedAudio.data())) { midiAudible=true; message("MIDI synthesized PCM active"); }
-        samples=mixedAudio.data();
-    }
-    if (audioDisconnected.exchange(false)) { closeAudio(); audioRetry = {}; message("Audio route disconnected; rebuilding"); }
-    if (paused.load() || stopping.load() || fullSpeed) return;
-    if (!stream || sourceRate != rate) {
-        if (std::chrono::steady_clock::now() < audioRetry) return;
-        closeAudio();
-        audioRetry = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-        AAudioStreamBuilder* builder = nullptr;
-        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return;
-        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-        AAudioStreamBuilder_setSampleRate(builder, requestedAudioRate);
-        AAudioStreamBuilder_setChannelCount(builder, 2);
-        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
-        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
-        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-        AAudioStreamBuilder_setBufferCapacityInFrames(builder, int((requestedAudioRate ? requestedAudioRate : 48000) * audioBufferMs / 1000));
-        AAudioStreamBuilder_setDataCallback(builder, audioCallback, nullptr);
-        AAudioStreamBuilder_setErrorCallback(builder, audioError, nullptr);
-        auto result = AAudioStreamBuilder_openStream(builder, &stream);
-        AAudioStreamBuilder_delete(builder);
-        if (result != AAUDIO_OK) { stream = nullptr; message("Audio unavailable; emulation continues muted"); return; }
-        audioRate = unsigned(AAudioStream_getSampleRate(stream));
-        outputDevice.store(AAudioStream_getDeviceId(stream));
-        if (!audioRate) { closeAudio(); return; }
-        int burst = std::max(1, AAudioStream_getFramesPerBurst(stream));
-        int requestedFrames = std::max(burst * 2, int(audioRate * audioBufferMs / 1000));
-        AAudioStream_setBufferSizeInFrames(stream, ((requestedFrames + burst - 1) / burst) * burst);
-        { std::lock_guard<std::mutex> lock(statusMutex);
-          audioInfo = "Requested: " + (requestedAudioRate ? std::to_string(requestedAudioRate) : "system") + " Hz / " + std::to_string(audioBufferMs) + " ms\nActual: " +
-            std::to_string(audioRate) + " Hz / " + std::to_string(AAudioStream_getBufferSizeInFrames(stream)) + " frames\nBurst: " +
-            std::to_string(burst) + " frames / device " + std::to_string(AAudioStream_getDeviceId(stream)); }
-        if (AAudioStream_requestStart(stream) != AAUDIO_OK) { closeAudio(); return; }
-        sourceRate = rate;
-        message("Audio output ready");
-    }
-    if (!stream) return;
-    resampledAudio.clear();
-    const double step = rate * hostSpeed / audioRate;
-    for (size_t i = 0; i < frames; ++i) {
-        if (!havePreviousSample) {
-            previousSample = {samples[i * 2], samples[i * 2 + 1]}; havePreviousSample = true; continue;
-        }
-        while (resamplePosition < 1.0) {
-            for (size_t channel = 0; channel < 2; ++channel)
-                resampledAudio.push_back(int16_t(previousSample[channel] + (samples[i * 2 + channel] - previousSample[channel]) * resamplePosition));
-            resamplePosition += step;
-        }
-        resamplePosition -= 1.0;
-        previousSample = {samples[i * 2], samples[i * 2 + 1]};
-    }
-    samples = resampledAudio.data(); frames = resampledAudio.size() / 2;
-    uint64_t write = audioWrite.load(std::memory_order_relaxed);
-    uint64_t read = audioRead.load(std::memory_order_acquire);
-    size_t count = std::min<uint64_t>(frames, audioCapacity - (write - read));
-    for (size_t i = 0; i < count; ++i) {
-        audioBuffer[((write + i) % audioCapacity) * 2] = samples[i * 2] * int(outputVolume) / 100;
-        audioBuffer[((write + i) % audioCapacity) * 2 + 1] = samples[i * 2 + 1] * int(outputVolume) / 100;
-    }
-    audioWrite.store(write + count, std::memory_order_release);
-}
-bool wantVideo(unsigned width, unsigned height) {
-    if (!width || !height || width > 2048 || height > 2048) return false;
-    videoGeometry.store((width << 16) | height);
-    if (!frameReceived.exchange(true)) message("Running");
-    if (fullSpeed) {
-        auto now = std::chrono::steady_clock::now();
-        if (now - lastVideo < std::chrono::microseconds(16667)) return false;
-        lastVideo = now;
-    }
-    return true;
-}
-void video(const uint32_t* pixels, unsigned width, unsigned height) {
-    std::lock_guard<std::mutex> lock(windowMutex);
-    if (!window) return;
-    if (videoWidth != width || videoHeight != height) {
-        if (ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888)) return;
-        videoWidth = width; videoHeight = height;
-    }
-    ANativeWindow_Buffer buffer{};
-    if (ANativeWindow_lock(window, &buffer, nullptr)) return;
-    if (buffer.width >= int(width) && buffer.height >= int(height)) {
-        for (unsigned y = 0; y < height; ++y)
-            memcpy(static_cast<uint32_t*>(buffer.bits) + y * buffer.stride, pixels + y * width, width * 4);
-    }
-    ANativeWindow_unlockAndPost(window);
 }
 void enqueue(Command command) {
     std::lock_guard<std::mutex> lock(commandMutex);
@@ -218,13 +89,7 @@ void enqueue(Command command) {
 void run(int platform, std::string directory, std::string disk, std::string secondDisk, int mode, int firstIndex, int secondIndex, bool mouseEnabled) {
     void* library = nullptr;
     const NecCore* core = nullptr;
-    std::array<bool, 512> held{};
-    std::array<std::deque<bool>, 512> keyChanges;
-    std::array<unsigned, 512> keyHoldFrames{};
-    std::array<std::deque<bool>, 3> buttonChanges;
-    std::array<unsigned, 3> buttonHoldFrames{};
-    unsigned buttons = 0;
-    int motionX = 0, motionY = 0;
+    HostInput input;
     bool stateBroken=false;
     SnapshotMeta current;
     current.platform=platform; current.mode=mode; current.directory=directory;
@@ -242,29 +107,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         if (count && core->memory(regions.data(), count) != count) throw std::runtime_error("内存区域已改变，请重新打开修改器");
         return regions;
     });
-    auto requestEdge = [](std::deque<bool>& edges, bool current, bool requested) {
-        if ((edges.empty() ? current : edges.back()) == requested) return;
-        // Keep at most one pending tap; old taps must not play back after the finger stops.
-        if (edges.size() >= 2) edges.clear();
-        if ((edges.empty() ? current : edges.back()) != requested) edges.push_back(requested);
-    };
-    auto sampleEdge = [](std::deque<bool>& edges, unsigned& hold, bool current, unsigned pressFrames, unsigned releaseFrames) {
-        if (hold) --hold;
-        if (!hold && !edges.empty()) {
-            current = edges.front(); edges.pop_front();
-            hold = current ? pressFrames : releaseFrames;
-        }
-        return current;
-    };
-    auto releaseKeys = [&] {
-        for (size_t i = 0; i < held.size(); ++i) if (held[i]) core->key(i, false);
-        held.fill(false);
-        for (auto& edges : keyChanges) edges.clear();
-        for (auto& edges : buttonChanges) edges.clear();
-        keyHoldFrames.fill(0); buttonHoldFrames.fill(0);
-        buttons = 0; motionX = motionY = 0;
-        core->mouse(0, 0, 0);
-    };
+    auto releaseKeys = [&] { input.release(*core); };
     auto syncFile=[](const std::string& path) {
         int fd=::open(path.c_str(),O_RDONLY); if (fd<0) return false;
         bool ok=fsync(fd)==0; ::close(fd); return ok;
@@ -286,7 +129,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         SnapshotMeta target;
         MidiSynth checkMidi;
         if (!target.read(folder+"/host.bin") || target.platform != current.platform || target.directory != directory || !checkMidi.load(folder+"/midi.bin")) return "State is incomplete or incompatible";
-        if (target.mode!=current.mode || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
+        if (target.mode!=current.mode || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "STATE_RESTART_REQUIRED";
         if (!core->checkState((folder+"/machine.bin").c_str())) return "State is incomplete or incompatible";
         for (const auto& path:target.media) if (!path.empty() && access(path.c_str(),R_OK)) return "State disk is missing";
         if (!hardDiskPath.empty() && access(hardDiskPath.c_str(),R_OK)) return "State disk is missing";
@@ -323,35 +166,41 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         }
         for (const auto& setting:configuration) current.config+=setting.first+"="+setting.second+"\n";
         if (!hardDiskPath.empty()) current.config+="host_hard_disk="+hardDiskPath+"\n";
-        outputVolume = machineInt(configuration,"output_volume",100,0,100);
-        hostSpeed = machineInt(configuration,"host_speed",100,50,200) / 100.0;
-        fullSpeed = machineText(configuration,"host_fullspeed","OFF") == "ON";
-        requestedAudioRate = machineInt(configuration,"audio_rate",0,0,96000);
-        audioBufferMs = machineInt(configuration,"audio_buffer_ms",40,10,200);
+        double hostSpeed = machineInt(configuration,"host_speed",100,50,200) / 100.0;
+        bool fullSpeed = machineText(configuration,"host_fullspeed","OFF") == "ON";
+        { std::lock_guard<std::mutex> lock(statusMutex);dosLog.clear(); }
+        output::configure(configuration,hostSpeed,fullSpeed,midiSynth,paused,stopping,message);
         if (machineText(configuration,"midi_enabled","OFF")=="ON") {
             if (!midiSynth.open(machineText(configuration,"midi_soundfont",""),machineInt(configuration,"midi_volume",80,0,100)))
                 throw std::runtime_error("MIDI soundfont cannot be loaded; import a valid SF2 or turn MIDI off");
             message("MIDI synthesizer ready");
         }
+        if(platform!=88 && platform!=98)throw std::runtime_error("Unsupported machine");
         library = dlopen(platform == 88 ? "libpc88.so" : "libpc98.so", RTLD_NOW | RTLD_LOCAL);
         if (!library) throw std::runtime_error(dlerror());
-        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core"));
+        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v1"));
         if (!entry) throw std::runtime_error("Native core entry is missing");
-        core = entry();
+        const NecCore* api=entry();
+        if(!api || api->version!=NEC_CORE_ABI || api->size!=sizeof(NecCore) || api->platform!=uint32_t(platform) ||
+           ((api->capabilities&NEC_VERIFY_FLOPPY) && !api->diskPath) || (!hardDiskPath.empty() && !(api->capabilities&NEC_HARD_DISK)))
+            throw std::runtime_error("Native core API mismatch");
+        core=api;
+        bool embedded=core->capabilities&NEC_EMBEDDED_DISKS;
         message("Starting core...");
         // PC-88 needs both internal disk selections installed before the boot reset.
-        if (!core->open(directory.c_str(), platform == 88 ? "" : disk.c_str(), platform == 88 ? "" : secondDisk.c_str(), mode, {video, audio, message, [](uint8_t byte) {
+        if (!core->open(directory.c_str(), embedded ? "" : disk.c_str(), embedded ? "" : secondDisk.c_str(), mode, {output::video, output::audio, message, [](uint8_t byte) {
+                static thread_local bool midiReceived=false;
                 if (midiSynth.enabled()) { if (!midiReceived) { midiReceived=true; message("MIDI hardware output active"); } midiSynth.write(byte); }
             }, [](const char* text) {
                 __android_log_write(ANDROID_LOG_WARN, "NECMobile", text);
                 std::lock_guard<std::mutex> lock(statusMutex);
                 startupWarning = text;
-            }, wantVideo})) {
+            }, output::wantVideo,dosFile})) {
             std::lock_guard<std::mutex> lock(statusMutex);
             throw std::runtime_error(status == "Starting core..." ? "Core initialization failed. Check the selected platform, ROMs and disk." :
                                      "Core initialization failed: " + status);
         }
-        if (platform == 88) {
+        if (embedded) {
             if (firstIndex < 0 || firstIndex >= 64 || secondIndex < 0 || secondIndex >= 64 ||
                     (!secondDisk.empty() && disk == secondDisk && firstIndex == secondIndex) ||
                     (!disk.empty() && !core->mount(0, disk.c_str(), firstIndex, false)) ||
@@ -368,7 +217,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                     throw std::runtime_error(drive == 0 ? "Floppy A could not be mounted" : "Floppy B could not be mounted");
             }
         }
-        message(frameReceived.load() ? "Running" : "Core started; waiting for video");
+        message(output::received() ? "Running" : "Core started; waiting for video");
         {
             std::lock_guard<std::mutex> lock(statusMutex);
             driveMedia = {initialFloppyA, initialFloppyB};
@@ -387,19 +236,13 @@ void run(int platform, std::string directory, std::string disk, std::string seco
             for (const auto& command : pending) {
                 switch (command.type) {
                 case Key:
-                    if (command.a >= 0 && command.a < int(held.size())) {
-                        if (!paused.load()) requestEdge(keyChanges[command.a], held[command.a], command.b != 0);
-                    }
+                    if (!paused.load()) input.key(command.a,command.b!=0);
                     break;
                 case Mouse:
-                    if (!paused.load() && mouseEnabled) {
-                        motionX += command.a; motionY += command.b;
-                        for (size_t i = 0; i < buttonChanges.size(); ++i)
-                            requestEdge(buttonChanges[i], (buttons & (1u << i)) != 0, (command.c & (1u << i)) != 0);
-                    }
+                    if (!paused.load() && mouseEnabled) input.mouse(command.a,command.b,command.c);
                     break;
                 case Mount: {
-                    if (command.a < 0 || command.a > 1 || command.b < 0 || command.b >= 64) {
+                    if (command.a < 0 || command.a > 1 || command.b < 0 || command.b >= (embedded ? 64 : 1)) {
                         if (command.result) command.result->set_value("Disk mount failed");
                         message("Disk mount failed"); break;
                     }
@@ -421,7 +264,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                             std::lock_guard<std::mutex> lock(statusMutex);
                             driveMedia[command.a] = command.path; driveIndices[command.a] = command.b;
                         }
-                    } else if (platform == 88 && !command.path.empty() && !core->mount(command.a, previous.c_str(), previousIndex, false)) {
+                    } else if (embedded && !command.path.empty() && !core->mount(command.a, previous.c_str(), previousIndex, false)) {
                         { std::lock_guard<std::mutex> lock(statusMutex); driveMedia[command.a].clear(); driveIndices[command.a] = 0; }
                         result = "Disk mount failed; drive empty";
                     } else if (core->diskPath) {
@@ -443,17 +286,22 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 case Pause:
                     releaseKeys(); paused.store(true); closeAudio();
                     message(core->flush() ? "Paused" : "Paused; disk write failed"); break;
-                case Resume: if (!stateBroken) paused.store(false); audioRetry = {}; next = std::chrono::steady_clock::now(); message("Running"); break;
+                case Resume: if (!stateBroken) paused.store(false); next = std::chrono::steady_clock::now(); message("Running"); break;
                 case ReleaseKeys: releaseKeys(); break;
-                case ReopenAudio: closeAudio(); audioRetry = {}; audioDisconnected.store(false); break;
-                case SaveState: case LoadState: {
+                case ReopenAudio: closeAudio(); break;
+                case Speed:
+                    fullSpeed=command.a==0;
+                    hostSpeed=fullSpeed ? 1.0 : std::clamp(command.a,50,200)/100.0;
+                    output::setSpeed(hostSpeed,fullSpeed);
+                    next=std::chrono::steady_clock::now();break;
+                case SaveState: case LoadState: case Checkpoint: {
                     std::string result;
                     try {
-                        releaseKeys(); closeAudio(); audioRetry={};
+                        if(command.type!=Checkpoint){releaseKeys(); closeAudio();}
                         if (stateBroken) result="State recovery failed; restart the game";
-                        else if (!paused.load()) result="Pause the game before using a state slot";
+                        else if (command.type!=Checkpoint && !paused.load()) result="Pause the game before using a state slot";
                         else if (command.path.compare(0,directory.size()+8,directory+"/states/")!=0 || command.path.find("..")!=std::string::npos) result="Invalid state slot path";
-                        else if (command.type==SaveState) { if (!saveSession(command.path)) result="State save failed; previous slot preserved"; }
+                        else if (command.type!=LoadState) { if (!saveSession(command.path)) result="State save failed; previous slot preserved"; }
                         else {
                             editor.invalidate();
                             result=restoreSession(command.path);
@@ -462,7 +310,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                         }
                     } catch (const std::exception&) { result="State operation failed"; }
                     if (command.result) command.result->set_value(result);
-                    message(result.empty() ? (command.type==SaveState ? "State saved" : "State loaded") : result.c_str());
+                    if(command.type!=Checkpoint)message(result.empty() ? (command.type==SaveState ? "State saved" : "State loaded") : result.c_str());
                     next=std::chrono::steady_clock::now(); break;
                 }
                 case MemoryEdit: {
@@ -486,21 +334,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 wake.wait_until(lock, next, [] { return stopping.load() || !commands.empty(); });
                 continue;
             }
-            for (size_t i = 0; i < held.size(); ++i) {
-                // Control taps must span the slower polling intervals in old game menus.
-                bool control = i == 13 || i == 32 || (i >= 256 && i <= 265) || (i >= 273 && i <= 276);
-                bool shortTap = shortDirections && (i == 258 || i == 260 || i == 262 || i == 264 || (i >= 273 && i <= 276));
-                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], shortTap ? 1 : control ? 8 : 2, control && !shortTap ? 2 : 1);
-                if (state != held[i]) { held[i] = state; core->key(i, state); }
-            }
-            for (size_t i = 0; i < buttonChanges.size(); ++i) {
-                // Slow guest polling must see complete clicks even when the physical tap is brief.
-                bool state = sampleEdge(buttonChanges[i], buttonHoldFrames[i], (buttons & (1u << i)) != 0, 6, 2);
-                if (state) buttons |= 1u << i;
-                else buttons &= ~(1u << i);
-            }
-            core->mouse(motionX, motionY, buttons);
-            motionX = motionY = 0;
+            input.frame(*core,shortDirections);
             editor.tick();
             core->frame();
             editor.tick();
@@ -560,7 +394,7 @@ std::string string(JNIEnv* env, jstring value) {
 
 extern "C" JNIEXPORT jboolean JNICALL Java_org_necmobile_Native_start(JNIEnv* env, jclass, jint platform, jstring dir, jstring disk, jstring secondDisk, jint mode, jint firstIndex, jint secondIndex, jboolean mouseEnabled) {
     if (worker.joinable()) return false;
-    stopping.store(false); paused.store(true); frameReceived.store(false); guestMouseActive.store(false);
+    stopping.store(false); paused.store(true); guestMouseActive.store(false);
     workerRunning.store(true);
     { std::lock_guard<std::mutex> lock(commandMutex); commands.clear(); }
     { std::lock_guard<std::mutex> lock(statusMutex); driveMedia = {}; driveIndices = {}; startupWarning.clear(); startupError.clear(); machineInfo.clear(); }
@@ -569,10 +403,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_necmobile_Native_start(JNIEnv* en
     return true;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_surface(JNIEnv* env, jclass, jobject surface) {
-    std::lock_guard<std::mutex> lock(windowMutex);
-    if (window) ANativeWindow_release(window);
-    window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-    videoWidth = videoHeight = 0;
+    output::surface(env,surface);
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_key(JNIEnv*, jclass, jint key, jboolean down) { enqueue({Key, key, down}); }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_mouse(JNIEnv*, jclass, jint x, jint y, jint buttons) { enqueue({Mouse, x, y, buttons}); }
@@ -582,13 +413,60 @@ extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_audioChanged(JNIEnv*
 extern "C" JNIEXPORT jboolean JNICALL Java_org_necmobile_Native_checkSoundFont(JNIEnv* env,jclass,jstring path) {
     try { return MidiSynth::validate(string(env,path)); } catch (...) { return false; }
 }
-extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_state(JNIEnv* env,jclass,jstring folder,jboolean load) {
+// Keep the legacy NECSTATE024 decoder and mixer/settings policy in one place.
+extern "C" JNIEXPORT jboolean JNICALL Java_org_necmobile_Native_hostSetting(JNIEnv* env,jclass,jstring key) {
+    return hostSetting(string(env,key));
+}
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_necmobile_Native_snapshotInfo(JNIEnv* env,jclass,jstring folder,jstring owner,jint platform) {
+    SnapshotMeta saved;
+    if(!saved.read(string(env,folder)+"/host.bin") || saved.platform!=uint32_t(platform) ||
+       saved.directory!=string(env,owner))return nullptr;
+    std::string hardware,hard,device="auto",line;
+    std::istringstream config(saved.config);
+    while(std::getline(config,line)){
+        auto pos=line.find('=');
+        if(pos==std::string::npos || !pos)return nullptr;
+        std::string key=line.substr(0,pos);
+        if(key=="host_hard_disk")hard=line.substr(pos+1);
+        else if(key=="startup_boot_device")device=line.substr(pos+1);
+        else hardware+=line+"\n";
+    }
+    std::array<std::string,8> values{std::to_string(saved.mode),hardware,saved.media[0],std::to_string(saved.indices[0]),
+                                    saved.media[1],std::to_string(saved.indices[1]),hard,device};
+    auto result=env->NewObjectArray(values.size(),env->FindClass("[B"),nullptr);
+    if(!result)return nullptr;
+    for(size_t i=0;i<values.size();++i){
+        auto value=env->NewByteArray(jsize(values[i].size()));
+        if(!value)return nullptr;
+        env->SetByteArrayRegion(value,0,jsize(values[i].size()),reinterpret_cast<const jbyte*>(values[i].data()));
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_necmobile_Native_dosAccess(JNIEnv* env,jclass){
+    std::string lines;
+    {std::lock_guard<std::mutex> lock(statusMutex);for(const auto& item:dosLog)lines+=item+"\n";}
+    auto array=env->NewByteArray(jsize(lines.size()));
+    if(array)env->SetByteArrayRegion(array,0,jsize(lines.size()),reinterpret_cast<const jbyte*>(lines.data()));
+    return array;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_speed(JNIEnv*,jclass,jint percent){enqueue({Speed,percent});}
+extern "C" JNIEXPORT jintArray JNICALL Java_org_necmobile_Native_framePixels(JNIEnv* env,jclass){return output::pixels(env);}
+static jstring doState(JNIEnv* env,jstring folder,int type) {
     auto result=std::make_shared<std::promise<std::string>>(); auto future=result->get_future();
     { std::lock_guard<std::mutex> lock(commandMutex);
       if (!workerRunning.load() || stopping.load()) return env->NewStringUTF("Game session has stopped");
-      commands.push_back({load ? LoadState : SaveState,0,0,0,string(env,folder),result}); }
+      commands.push_back({type,0,0,0,string(env,folder),result}); }
     wake.notify_one();
-    return env->NewStringUTF(future.get().c_str());
+    try {return env->NewStringUTF(future.get().c_str());}
+    catch(...){return env->NewStringUTF("Game session has stopped");}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_state(JNIEnv* env,jclass,jstring folder,jboolean load) {
+    return doState(env,folder,load ? LoadState : SaveState);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_checkpoint(JNIEnv* env,jclass,jstring folder) {
+    return doState(env,folder,Checkpoint);
 }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_reset(JNIEnv*, jclass) { enqueue({Reset}); }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_memorySearch(JNIEnv*, jclass, jboolean cancel) { MemoryEditor::cancelSearch(cancel); }
@@ -647,11 +525,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_takeStartupWarnin
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_startState(JNIEnv*, jclass) { return startState.load(); }
 extern "C" JNIEXPORT jboolean JNICALL Java_org_necmobile_Native_mouseActivity(JNIEnv*, jclass) { return guestMouseActive.load(); }
-extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_videoGeometry(JNIEnv*, jclass) { return videoGeometry.load(); }
-extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_audioDevice(JNIEnv*, jclass) { return outputDevice.load(); }
+extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_videoGeometry(JNIEnv*, jclass) { return output::geometry(); }
+extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_audioDevice(JNIEnv*, jclass) { return output::device(); }
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_audioInfo(JNIEnv* env, jclass) {
-    std::lock_guard<std::mutex> lock(statusMutex);
-    return env->NewStringUTF(audioInfo.c_str());
+    return env->NewStringUTF(output::audioInfo().c_str());
 }
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_startError(JNIEnv* env, jclass) {
     std::lock_guard<std::mutex> lock(statusMutex);

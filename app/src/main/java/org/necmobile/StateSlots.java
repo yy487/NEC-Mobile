@@ -1,6 +1,9 @@
 package org.necmobile;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.util.AtomicFile;
+import android.util.Log;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
@@ -14,23 +17,21 @@ final class StateSlots {
     static final int AUTO=0;
     static final int QUICK=COUNT+1;
     static final int BEFORE_RESTART=QUICK+1;
+    // Each history point uses the existing UUID + pointer format. Rotating a history
+    // never renames another slot, which keeps disk references and backups stable.
+    private static final int UNDO_FIRST=BEFORE_RESTART+1, REWIND_FIRST=UNDO_FIRST+3;
+    static final int LAST_SLOT=REWIND_FIRST+5;
+    private static final long REWIND_MAX_BYTES=16L << 20, REWIND_RESERVE=64L << 20;
+    private static final String PREVIEW="preview.jpg";
     // Current machines expose at most 120 MB RAM plus device state.
     private static final long MACHINE_LIMIT = 512L * 1024 * 1024;
     private final File root;
     StateSlots(File gameDirectory) { root=new File(gameDirectory,"states"); }
     private AtomicFile pointer(int slot) {
-        if (slot<0 || slot>BEFORE_RESTART) throw new IllegalArgumentException("无效存档槽");
+        if (slot<0 || slot>LAST_SLOT) throw new IllegalArgumentException("无效存档槽");
         return new AtomicFile(new File(root,slot == AUTO ? "auto.txt" : slot == QUICK ? "quick.txt" : "slot-"+slot+".txt"));
     }
     boolean hasAuto() { return new File(root,"auto.txt").isFile() || new File(root,"auto.txt.bak").isFile(); }
-    private static long number(DataInputStream input) throws IOException { return Integer.toUnsignedLong(Integer.reverseBytes(input.readInt())); }
-    private static String text(DataInputStream input, int limit) throws IOException {
-        long size = number(input); if (size > limit) throw new IOException("会话记录损坏");
-        byte[] bytes = new byte[(int)size]; input.readFully(bytes);
-        String value = new String(bytes, StandardCharsets.UTF_8);
-        if (value.indexOf('\0') >= 0) throw new IOException("会话记录损坏");
-        return value;
-    }
     private LaunchMedia.Ref media(GameLibrary.Game game, String path, int index) throws IOException {
         if (path.isEmpty()) return null;
         for (Library.Disk disk : game.media) if (disk.file.getCanonicalPath().equals(new File(path).getCanonicalPath()))
@@ -50,26 +51,16 @@ final class StateSlots {
         return snapshot(game,platform,folder);
     }
     private Snapshot snapshot(GameLibrary.Game game, int platform, File folder) throws Exception {
-        try (DataInputStream input = new DataInputStream(new FileInputStream(new File(folder, "host.bin")))) {
-            byte[] magic = new byte[11]; input.readFully(magic);
-            if (!new String(magic, StandardCharsets.US_ASCII).equals("NECSTATE024") || number(input) != platform)
-                throw new IOException("会话不完整或平台不匹配");
-            long mode = number(input);
-            if (mode > (platform == 88 ? 5 : 2)) throw new IOException("存档机型设置损坏");
-            if (!text(input, 4096).equals(root.getParentFile().getAbsolutePath())) throw new IOException("会话不属于当前游戏副本");
-            String configuration = text(input, 16384);
-            String first = text(input, 4096); int firstIndex = Math.toIntExact(number(input));
-            String second = text(input, 4096); int secondIndex = Math.toIntExact(number(input));
-            if (input.read() != -1) throw new IOException("会话记录损坏");
-            LaunchMedia.Ref hard = null;
-            String bootDevice = "auto";
-            for (String line : configuration.split("\n")) if (line.startsWith("host_hard_disk=")) hard = media(game, line.substring(15), 0);
-            for (String line : configuration.split("\n")) if (line.startsWith("startup_boot_device=")) bootDevice = line.substring(20);
-            LaunchMedia result = new LaunchMedia(media(game, first, firstIndex), media(game, second, secondIndex), hard, bootDevice);
-            result.validate(game, platform, true);
-            Snapshot snapshot = new Snapshot(); snapshot.mode = (int)mode;
-            snapshot.configuration = configuration; snapshot.media = result; return snapshot;
-        }
+        byte[][] raw=Native.snapshotInfo(folder.getAbsolutePath(),root.getParentFile().getAbsolutePath(),platform);
+        if(raw==null || raw.length!=8)throw new IOException("会话不完整、平台不匹配或不属于当前游戏副本");
+        String[] fields=new String[raw.length];
+        for(int i=0;i<fields.length;i++)fields[i]=new String(raw[i],StandardCharsets.UTF_8);
+        Snapshot snapshot=new Snapshot();
+        snapshot.mode=Integer.parseInt(fields[0]); snapshot.configuration=fields[1];
+        snapshot.media=new LaunchMedia(media(game,fields[2],Integer.parseInt(fields[3])),
+                media(game,fields[4],Integer.parseInt(fields[5])),media(game,fields[6],0),fields[7]);
+        snapshot.media.validate(game,platform,true);
+        return snapshot;
     }
     LaunchMedia sessionMedia(GameLibrary.Game game, int platform) throws Exception { return restore(game, platform, AUTO); }
     LaunchMedia restore(GameLibrary.Game game, int platform, int slot) throws Exception {
@@ -83,23 +74,16 @@ final class StateSlots {
             throw new IOException("此档使用的固件版本与当前游戏不同，无法恢复。");
         game.mode = saved.mode;
         for (MachineOptions.Option option : MachineOptions.all(platform)) {
-            if (hostSetting(option.key)) continue;
+            if (Native.hostSetting(option.key)) continue;
             String value = settings.get(option.key);
             if (option.accepts(value)) game.machineOptions.put(option.key, value);
             else game.machineOptions.remove(option.key);
         }
         return saved.media;
     }
-    private static boolean hostSetting(String key) {
-        return key.startsWith("display_") || key.startsWith("audio_") || key.startsWith("startup_") ||
-                key.equals("host_speed") || key.equals("host_fullspeed") || key.equals("output_volume") ||
-                key.equals("midi_volume") || key.equals("midi_soundfont") || key.equals("np2kai_Seek_Vol") ||
-                key.startsWith("np2kai_volume_") || key.equals("m88_fm") || key.equals("m88_ssg") ||
-                key.equals("m88_adpcm") || key.equals("m88_rhythm");
-    }
     boolean references(GameLibrary.Game game, int platform, File file) throws Exception {
         String name = file.getCanonicalPath();
-        for (int slot = 0; slot <= BEFORE_RESTART; ++slot) {
+        for (int slot = 0; slot <= LAST_SLOT; ++slot) {
             if (folder(slot) == null) continue;
             LaunchMedia saved = snapshot(game, platform, slot).media;
             for (LaunchMedia.Ref ref : new LaunchMedia.Ref[]{saved.floppyA, saved.floppyB, saved.hardDisk})
@@ -115,15 +99,98 @@ final class StateSlots {
             String label=title(slot);
             for (File file:files) labels.computeIfPresent(file,(k,v)->v+" · "+label);
     }
-    File folder(int slot) throws IOException {
+    private static final class Point {
+        final int slot;
+        final File folder;
+        final long time;
+        Point(int slot, File folder, long time) { this.slot=slot; this.folder=folder; this.time=time; }
+    }
+    private Point point(int slot) throws IOException {
+        AtomicFile link=pointer(slot);
+        File file=link.getBaseFile();
+        File backup=new File(file+".bak");
+        if (file.length()>128 || backup.length()>128) throw new IOException("存档槽记录过大");
         String value;
-        try { value=new String(pointer(slot).readFully(),StandardCharsets.UTF_8); }
-        catch (FileNotFoundException error) { return null; }
+        try { value=new String(link.readFully(),StandardCharsets.UTF_8); }
+        catch (FileNotFoundException error) {
+            if (file.exists() || backup.exists()) throw error;
+            return null;
+        }
         String[] fields=value.split("\n");
         if (fields.length!=2 || !fields[0].matches("[0-9a-f-]{36}") || !fields[1].matches("[0-9]{1,16}")) throw new IOException("存档槽记录损坏，可删除此槽后重新保存");
         File folder=new File(root,fields[0]);
         if (!folder.isDirectory()) throw new IOException("存档文件缺失，可删除此槽后重新保存");
-        return folder;
+        return new Point(slot,folder,Long.parseLong(fields[1]));
+    }
+    File folder(int slot) throws IOException {
+        Point saved=point(slot);
+        return saved==null ? null : saved.folder;
+    }
+    static boolean isRewind(int slot) { return slot>=REWIND_FIRST && slot<=LAST_SLOT; }
+    private static boolean isUndo(int slot) { return slot>=UNDO_FIRST && slot<REWIND_FIRST; }
+    private List<Point> points(boolean rewind) {
+        List<Point> saved=new ArrayList<>();
+        int start=rewind ? REWIND_FIRST : UNDO_FIRST;
+        int end=rewind ? LAST_SLOT : REWIND_FIRST-1;
+        for (int i=start;i<=end;i++) {
+            try {
+                Point item=point(i);
+                if (item!=null) saved.add(item);
+            } catch (IOException damaged) { /* Keep intact pointers available. */ }
+        }
+        saved.sort((a,b)->Long.compare(b.time,a.time));
+        return saved;
+    }
+    int[] history(boolean rewind) {
+        return points(rewind).stream().mapToInt(p->p.slot).toArray();
+    }
+    private int nextSlot(boolean rewind) throws IOException {
+        int start=rewind ? REWIND_FIRST : UNDO_FIRST;
+        int end=rewind ? LAST_SLOT : REWIND_FIRST-1;
+        Point oldest=null;
+        for (int i=start;i<=end;i++) {
+            Point item;
+            try { item=point(i); } catch (IOException damaged) { continue; }
+            if (item==null) return i;
+            if (oldest==null || item.time<oldest.time) oldest=item;
+        }
+        if (oldest==null) throw new IOException("历史存档损坏，无法保存新进度");
+        return oldest.slot;
+    }
+    Bitmap thumbnail(int slot) {
+        try {
+            File saved=folder(slot);
+            if (saved==null) return null;
+            File file=new File(saved,PREVIEW);
+            if (!file.isFile() || file.length()>512*1024) return null;
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(file.getPath(),bounds);
+            if (bounds.outWidth<1 || bounds.outWidth>320 || bounds.outHeight<1 || bounds.outHeight>240)
+                return null;
+            return BitmapFactory.decodeFile(file.getPath());
+        } catch (IOException | RuntimeException | OutOfMemoryError damaged) { return null; }
+    }
+    private static void saveThumbnail(File folder) {
+        // Lack of a surface (e.g. onPause) must never prevent an automatic save.
+        Bitmap frame=null, small=null;
+        File file=new File(folder,PREVIEW);
+        try {
+            frame=Native.frameBitmap();
+            if (frame==null) return;
+            double scale=Math.min(1,Math.min(320.0/frame.getWidth(),240.0/frame.getHeight()));
+            small=Bitmap.createScaledBitmap(frame,Math.max(1,(int)(frame.getWidth()*scale)),
+                    Math.max(1,(int)(frame.getHeight()*scale)),true);
+            try (FileOutputStream output=new FileOutputStream(file)) {
+                if (!small.compress(Bitmap.CompressFormat.JPEG,84,output)) throw new IOException("无法生成存档预览");
+            }
+        } catch (IOException | RuntimeException | OutOfMemoryError unavailable) {
+            file.delete();
+            Log.w("NECMobile","Snapshot saved without preview",unavailable);
+        } finally {
+            if (small!=null && small!=frame) small.recycle();
+            if (frame!=null) frame.recycle();
+        }
     }
     String label(int slot) {
         String title = title(slot);
@@ -134,9 +201,11 @@ final class StateSlots {
     }
     String inventoryLabel(int slot,File folder) {
         try {
-            String[] fields=new String(pointer(slot).readFully(),StandardCharsets.UTF_8).split("\n");
+            Point item=point(slot);
+            if (item==null || !folder.equals(item.folder)) throw new IOException("存档已改变");
             String note=readNote(folder);
-            return title(slot)+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(Long.parseLong(fields[1])))+(note.isEmpty()?"":"\n"+note);
+            int precision=(isRewind(slot) || isUndo(slot)) ? DateFormat.MEDIUM : DateFormat.SHORT;
+            return title(slot)+" · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,precision).format(new Date(item.time))+(note.isEmpty()?"":"\n"+note);
         } catch(Exception damaged){return title(slot)+" · 无法读取";}
     }
     String note(int slot) throws IOException {
@@ -157,24 +226,93 @@ final class StateSlots {
         try { out.write(text.trim().getBytes(StandardCharsets.UTF_8)); file.finishWrite(out); }
         catch (IOException failure) { file.failWrite(out); throw failure; }
     }
-    static String title(int slot) { return slot == AUTO ? "上次会话" : slot == QUICK ? "快速存档" : slot == BEFORE_RESTART ? "切换前进度" : "槽 " + slot; }
-    void save(int slot) throws Exception {
+    static String title(int slot) {
+        if (isUndo(slot)) return "读档前进度";
+        if (isRewind(slot)) return "倒带";
+        return slot == AUTO ? "上次会话" : slot == QUICK ? "快速存档" : slot == BEFORE_RESTART ? "切换前进度" : "槽 " + slot;
+    }
+    private void publish(Point item) throws IOException {
+        AtomicFile storage=pointer(item.slot);
+        FileOutputStream out=storage.startWrite();
+        try {
+            out.write((item.folder.getName()+"\n"+item.time).getBytes(StandardCharsets.UTF_8));
+            storage.finishWrite(out);
+        } catch (IOException error) { storage.failWrite(out); throw error; }
+        if (!item.folder.equals(folder(item.slot))) throw new IOException("存档槽提交失败");
+    }
+    private void capture(int slot) throws Exception {
         pointer(slot);
         if (!root.isDirectory() && !root.mkdirs()) throw new IOException("无法创建存档目录");
-        File old;
-        try { old=folder(slot); } catch (IOException damaged) { old=null; }
+        boolean rewind=isRewind(slot);
+        if (rewind && root.getUsableSpace()<REWIND_RESERVE)
+            throw new IOException("可用空间不足 64 MB，请先释放空间");
+        long time=System.currentTimeMillis();
+        if (rewind || isUndo(slot)) {
+            List<Point> previous=points(rewind);
+            // Keep a stable order for rapid saves, even after a clock adjustment.
+            if (!previous.isEmpty()) time=Math.max(time,previous.get(0).time+1);
+            if (time>=10000000000000000L) throw new IOException("历史存档时间无效");
+        }
         File fresh=new File(root,UUID.randomUUID().toString());
         if (!fresh.mkdir()) throw new IOException("无法创建存档目录");
         try {
-            String result=Native.state(fresh.getAbsolutePath(),false);
+            String result=rewind ? Native.checkpoint(fresh.getAbsolutePath()) : Native.state(fresh.getAbsolutePath(),false);
             if (!result.isEmpty()) throw new IOException(translate(result));
+            saveThumbnail(fresh);
+            if (rewind && root.getUsableSpace()<REWIND_RESERVE+new File(fresh,"machine.bin").length())
+                throw new IOException("空间不足，无法为倒带保留存档余量");
             compressMachine(fresh);
-            AtomicFile storage=pointer(slot); FileOutputStream out=storage.startWrite();
-            try {
-                out.write((fresh.getName()+"\n"+System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8)); storage.finishWrite(out);
-            } catch (Exception error) { storage.failWrite(out); throw error; }
+            if (rewind && AppStorage.bytes(fresh)>REWIND_MAX_BYTES)
+                throw new IOException("单次倒带快照超过 16 MB，请降低扩展内存或关闭倒带");
         } catch (Exception error) { clean(fresh); throw error; }
-        if (old!=null) try { clean(old); } catch (IOException ignored) { }
+        // If the platform cannot confirm publication, keep both folders until the
+        // next verified prune. A failed read-back must not delete the active one.
+        try { publish(new Point(slot,fresh,time)); }
+        catch (IOException error) { prune(); throw error; }
+    }
+    void save(int slot) throws Exception {
+        capture(slot);
+        prune();
+    }
+    void checkpoint() throws Exception {
+        // A damaged pointer deliberately disables pruning. Do not accumulate
+        // unbounded orphaned checkpoint folders while that problem persists.
+        for (int slot=AUTO;slot<=LAST_SLOT;slot++) point(slot);
+        save(nextSlot(true));
+    }
+    void loadWithUndo(int slot) throws Exception {
+        if (isUndo(slot)) { load(slot); return; }
+        if (folder(slot)==null) throw new IOException("此槽没有存档");
+        int undo=nextSlot(false);
+        Point previous=point(undo);
+        try { capture(undo); }
+        catch (Exception failure) { throw new IOException("未能保护读档前进度，本次读档已取消。"+failure.getMessage(),failure); }
+        try { load(slot); }
+        catch (RestartRequired restart) { throw restart; }
+        catch (Exception failure) {
+            // Keep the fresh point if native recovery itself failed. Otherwise a
+            // rejected target must not displace a valid older undo point.
+            if (!(failure instanceof RecoveryFailed)) {
+                try {
+                    if (previous==null) pointer(undo).delete();
+                    else publish(previous);
+                } catch (IOException rollback) { failure.addSuppressed(rollback); }
+            }
+            throw failure;
+        } finally { prune(); }
+    }
+    private static final class RecoveryFailed extends IOException {
+        RecoveryFailed(String message) { super(message); }
+    }
+    private void consume(int slot) {
+        if (isUndo(slot)) pointer(slot).delete();
+        else if (isRewind(slot)) {
+            int[] timeline=history(true);
+            int last=0;
+            while (last<timeline.length && timeline[last]!=slot) last++;
+            if (last==timeline.length) return;
+            for (int i=0;i<=last;i++) pointer(timeline[i]).delete();
+        } else return;
         prune();
     }
     void load(int slot) throws Exception {
@@ -203,8 +341,10 @@ final class StateSlots {
         } catch (IOException error) {
             throw new IOException("压缩存档读取失败，请检查剩余空间和存档文件。", error);
         } finally { if (expanded != null) clean(expanded); }
-        if (result.equals("State machine settings do not match; restore the saved settings first")) throw new RestartRequired();
+        if (result.equals("STATE_RESTART_REQUIRED")) throw new RestartRequired();
+        if (result.equals("State recovery failed; restart the game")) throw new RecoveryFailed(translate(result));
         if (!result.isEmpty()) throw new IOException(translate(result));
+        if (isUndo(slot) || isRewind(slot)) { consume(slot); return; }
         try { compressMachine(selected); }
         catch (IOException error) { android.util.Log.w("NECMobile", "Loaded state could not be compressed", error); }
     }
@@ -238,7 +378,7 @@ final class StateSlots {
         if (compress) return compressMachine(expected, true);
         long before = AppStorage.bytes(expected);
         boolean shared=false;
-        for (int other=AUTO;other<=BEFORE_RESTART;other++)
+        for (int other=AUTO;other<=LAST_SLOT;other++)
             if (other!=slot && expected.equals(folder(other))) shared=true;
         pointer(slot).delete();
         if (folder(slot) != null) throw new IOException("存档槽记录未能移除");
@@ -249,7 +389,7 @@ final class StateSlots {
     }
     long compressExisting() throws IOException {
         Set<File> folders = new LinkedHashSet<>();
-        for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
+        for (int slot = AUTO; slot <= LAST_SLOT; slot++) {
             File saved = folder(slot);
             if (saved != null) folders.add(saved);
         }
@@ -260,7 +400,7 @@ final class StateSlots {
     long uncompressedBytes() {
         Set<File> folders = new HashSet<>();
         try {
-            for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
+            for (int slot = AUTO; slot <= LAST_SLOT; slot++) {
                 File saved = folder(slot);
                 if (saved != null) folders.add(saved);
             }
@@ -275,15 +415,14 @@ final class StateSlots {
         return files == null ? Collections.emptyList() : Arrays.asList(files);
     }
     void remove(int slot) throws IOException {
-        File folder;
-        try { folder=folder(slot); } catch (IOException damaged) { folder=null; }
-        pointer(slot).delete(); if (folder!=null) clean(folder);
+        pointer(slot).delete();
+        if (folder(slot)!=null) throw new IOException("存档槽记录未能移除");
         prune();
     }
     List<File> unused() {
         Set<String> retained = new HashSet<>();
         try {
-            for (int slot = AUTO; slot <= BEFORE_RESTART; slot++) {
+            for (int slot = AUTO; slot <= LAST_SLOT; slot++) {
                 File saved = folder(slot);
                 if (saved != null) retained.add(saved.getName());
             }
@@ -299,13 +438,13 @@ final class StateSlots {
     private void clean(File folder) throws IOException {
         if (!folder.getCanonicalFile().getParentFile().equals(root.getCanonicalFile()) || !folder.getName().matches("(?:load-)?[0-9a-f-]{36}")) throw new IOException("存档清理范围无效");
         new AtomicFile(new File(folder,"note.txt")).delete();
-        for (String name:new String[]{"machine.bin","machine.bin.gz","host.bin","midi.bin"}) new File(folder,name).delete();
+        for (String name:new String[]{"machine.bin","machine.bin.gz","host.bin","midi.bin",PREVIEW}) new File(folder,name).delete();
         folder.delete();
     }
     static String translate(String message) {
         switch (message) {
             case "State is incomplete or incompatible": return "存档不完整或与当前内核不兼容，当前进度保留。";
-            case "State machine settings do not match; restore the saved settings first": return "此档的机器硬件配置或 MIDI 开关与本次启动不同。请恢复保存时的设置后重新启动，再读取；音量和 SF2 音色库可以不同。";
+            case "STATE_RESTART_REQUIRED": return "此档的机器硬件配置或 MIDI 开关与本次启动不同。请恢复保存时的设置后重新启动，再读取；音量和 SF2 音色库可以不同。";
             case "State disk is missing": return "存档使用的磁盘已被移除，请恢复该游戏的磁盘文件。";
             case "Cannot protect the current session; load cancelled": return "无法暂存当前进度，已取消读档。请检查剩余空间。";
             case "State recovery failed; restart the game": return "读档失败且未能恢复当前会话，请退出后重新启动；原存档槽保留。";

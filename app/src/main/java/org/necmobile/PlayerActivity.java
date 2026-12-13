@@ -22,17 +22,45 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private boolean startupQueued;
     private final PlayTime playTime = new PlayTime();
     private final String playSession = UUID.randomUUID().toString();
-    private long previousPlayTime, sessionRevision;
-    private volatile long autoSavedRevision = -1;
+    private long previousPlayTime;
+    private final PlayerSession session=new PlayerSession();
     private final Runnable timeCheckpoint = new Runnable() {
         @Override public void run() {
-            if (closing || !resumed) return;
+            if (closing || !session.resumed) return;
             checkpointPlayTime();
             handler.postDelayed(this, 60000);
         }
     };
     private final List<Button> modifiers = new ArrayList<>();
     private SurfaceView surface;
+    private ScreenZoom zoom;
+    private int speedPercent;
+    private GameLibrary.Game playing;
+    private final String[] lastDisk={"",""};
+    private final int[] lastIndex={0,0};
+    private boolean rewindEnabled, rewindPending, offeredMouse;
+    private long nextPoint;
+    private final Runnable rewindTimer=new Runnable(){
+        @Override public void run(){
+            if(closing || destroyed || !rewindEnabled)return;
+            long elapsed=playTime.elapsed(SystemClock.elapsedRealtime());
+            if(!session.appliedPause && nativeStarted && session.ready() && !rewindPending && elapsed>=nextPoint){
+                rewindPending=true;
+                nextPoint=elapsed+10000;
+                stateIo.execute(()->{
+                    try{if(!closing)stateSlots().checkpoint();}
+                    catch(Exception error){postUi(()->{
+                        rewindEnabled=false;handler.removeCallbacks(rewindTimer);
+                        toast("本局倒带已暂停 · "+error.getMessage());
+                    });}
+                    finally{postUi(()->rewindPending=false);}
+                });
+            }
+            handler.postDelayed(this,1000);
+        }
+    };
+    private java.io.File gameDir(){return new java.io.File(getIntent().getStringExtra("directory"));}
+    private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     private LinearLayout keyboard;
     private FrameLayout screen;
     private ScrollView controls;
@@ -58,20 +86,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private InputPresets.Preset inputPreset, suggestedPreset;
     private boolean keypadDirections;
     private int gestureButtons, mouseSpeed;
-    private boolean fullKeyboard, userPaused, resumed;
+    private boolean fullKeyboard;
     private final Map<String,String> mediaNames = new HashMap<>();
     private List<Library.Disk> gameDisks = new ArrayList<>();
     private String lastStatus = "", gameName;
     private int platform, mouseButtons;
-    private int openDialogs;
     private int orientationMode;
     private AudioManager audio;
     private AudioFocusRequest audioFocus;
-    private boolean focusGranted, appliedPause = true;
-    private boolean stateBusy;
     private MemoryEditorUi memoryEditor;
-    private boolean startupReported, startupFailed;
-    private boolean resumeLoading, autoSaving, autoPending, everRunning;
     private String displayAspect;
     private int lastGeometry;
     private final Runnable rebuildAudio = () -> { if (nativeStarted && !closing) Native.audioChanged(); };
@@ -81,27 +104,27 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     };
     private final BroadcastReceiver noisyAudio = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            userPaused = true; applyPause();
-            if (resumed) Toast.makeText(PlayerActivity.this, "耳机已断开，游戏已暂停，可从菜单继续", Toast.LENGTH_LONG).show();
+            session.userPaused = true; applyPause();
+            if (session.resumed) Toast.makeText(PlayerActivity.this, "耳机已断开，游戏已暂停，可从菜单继续", Toast.LENGTH_LONG).show();
         }
     };
     private final Runnable statusUpdate = new Runnable() {
         @Override public void run() {
-            if (closing || !resumed) return;
+            if (closing || !session.resumed) return;
             updateInputMode();
             int startup = Native.startState();
-            if (!startupReported && startup == 2 && !resumeLoading) {
+            if (session.starting() && startup == 2) {
                 if (getIntent().getBooleanExtra("continueSession", false)) {
-                    resumeLoading = stateBusy = true; applyPause();
+                    session.restoreAtStartup(); applyPause();
                     stateIo.execute(() -> {
                         String error = null;
                         try { stateSlots().load(getIntent().getIntExtra("restoreSlot", StateSlots.AUTO)); } catch (Exception exception) { error = exception.getMessage(); }
                         String result = error;
-                        postUi(() -> { stateBusy = false; if (!closing) completeStartup(result); });
+                        postUi(() -> { if (!closing && session.restoring()) completeStartup(result); });
                     });
                 } else completeStartup(null);
             }
-            if (!startupReported && startup == 3) {
+            if ((session.starting() || session.restoring()) && startup == 3) {
                 completeStartup(Native.startError());
             }
             int geometry = Native.videoGeometry();
@@ -112,7 +135,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             if (text.equals(lastStatus)) { handler.postDelayed(this, 700); return; }
             lastStatus = text;
             switch (text) {
-                case "Paused": text = userPaused ? "已暂停" : null; break;
+                case "Paused": text = session.userPaused ? "已暂停" : null; break;
                 case "Disk changes flushed": text = "磁盘写入已提交"; break;
                 case "Disk mounted": case "Disk ejected": case "Disk eject failed": case "Disk mount failed":
                 case "Disk already in other drive": case "Disk mount failed; drive empty": text = null; break;
@@ -130,7 +153,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         super.onCreate(state);
         Future<String> predecessor = retiringSession;
         if (state != null) {
-            userPaused = state.getBoolean("userPaused");
+            session.userPaused = state.getBoolean("userPaused");
             if (state.getBoolean("restoreSession")) {
                 getIntent().putExtra("continueSession", true);
                 getIntent().putExtra("restoreSlot", StateSlots.AUTO);
@@ -147,7 +170,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         platform = getIntent().getIntExtra("platform", 88);
         String legacyMousePreference = "mouse." + getIntent().getStringExtra("gameId") + "." + platform;
         inputPreference = "input." + getIntent().getStringExtra("gameId") + "." + platform;
-        android.content.SharedPreferences input = getSharedPreferences("player", MODE_PRIVATE);
+        android.content.SharedPreferences input = GameBackup.applyInput(this,gameDir(),getIntent().getStringExtra("gameId"),platform);
+        speedPercent=getIntent().getIntExtra("speed",100);
+        rewindEnabled=input.getBoolean(inputPreference+".rewind",false);
+        if(rewindEnabled){nextPoint=10000;handler.postDelayed(rewindTimer,1000);}
         int previousMode = input.contains(legacyMousePreference) ? (input.getBoolean(legacyMousePreference, false) ? INPUT_MOUSE : INPUT_KEYS) : INPUT_AUTO;
         inputMode = Math.max(INPUT_AUTO, Math.min(INPUT_KEYS, input.getInt(inputPreference, previousMode)));
         tapKey = input.getInt(inputPreference + ".tap", 13) == 32 ? 32 : 13;
@@ -215,7 +241,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 }
             }
         });
-        surface.setOnTouchListener(this::padTouch); screen.setOnTouchListener(this::padTouch);
+        zoom=new ScreenZoom(surface);
+        screen.setOnTouchListener(this::padTouch);
         controls = new ScrollView(this) {
             @Override protected void onMeasure(int width, int height) {
                 boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
@@ -270,12 +297,16 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if (closing) return;
                 String id = getIntent().getStringExtra("gameId");
                 GameLibrary.Game game = id == null ? null : new GameLibrary(this, platform).find(id);
+                if(game!=null && platform==98 && game.roles.isEmpty()){
+                    try{DiskInventory.analyze(game).apply(game);}catch(Exception ignored){}
+                }
                 List<Library.Disk> disks = game == null ? new Library(this, platform).list() : game.media;
                 nativeStarted = Native.start(platform, getIntent().getStringExtra("directory"), getIntent().getStringExtra("disk"), getIntent().getStringExtra("secondDisk"),
                         getIntent().getIntExtra("mode", 0), getIntent().getIntExtra("firstIndex", 0), getIntent().getIntExtra("secondIndex", 0), true);
                 if (!nativeStarted) throw new IllegalStateException("已有运行中的内核");
                 postUi(() -> {
                     if (closing) return;
+                    playing=game;
                     previousPlayTime = game == null ? 0 : game.playTimeMillis; gameDisks = disks;
                     for (Library.Disk disk : disks) mediaNames.put(disk.file.getAbsolutePath(), disk.name);
                     statusUpdate.run();
@@ -287,17 +318,19 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (!destroyed) handler.post(() -> { if (!destroyed && !isDestroyed()) action.run(); });
     }
     @Override protected void onSaveInstanceState(Bundle state) {
-        state.putBoolean("userPaused", userPaused);
-        state.putBoolean("restoreSession", everRunning || getIntent().getBooleanExtra("continueSession", false));
+        state.putBoolean("userPaused", session.userPaused);
+        state.putBoolean("restoreSession", session.everRunning || getIntent().getBooleanExtra("continueSession", false));
         state.putBoolean("exiting", closing);
         super.onSaveInstanceState(state);
     }
     private void completeStartup(String error) {
-        startupReported = true; startupFailed = error != null;
+        session.started(error==null);
         android.os.ResultReceiver receiver = getIntent().getParcelableExtra("startupReceiver");
         Bundle result = new Bundle();
         if (error == null) result.putString("machineInfo", Native.machineInfo()); else result.putString("error", error);
         if (receiver != null) receiver.send(error == null ? RESULT_OK : RESULT_CANCELED, result);
+        if(error==null && getIntent().getBooleanExtra("expectedBitmap",false) && !Native.machineInfo().contains("font loaded: FONT.BMP"))
+            dialog().setTitle("配套字库未生效").setMessage("本次启动未加载预期的 BMP 字库，汉化文字可能异常。请从游戏管理重新选择字库后冷启动。").setPositiveButton("知道了",null).show();
         if (error != null) dialog().setTitle("启动未完成").setMessage(error).setPositiveButton("返回游戏库", (a, b) -> stop()).setCancelable(false).show();
         applyPause();
         if(error==null && !getSharedPreferences("player",MODE_PRIVATE).getBoolean("touchHint."+mouseEnabled,false)){
@@ -305,8 +338,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             Toast.makeText(this,(mouseEnabled?"滑动移动鼠标 · 轻触左击":"滑动输入方向 · 轻触 "+(tapKey==13?"Enter":"空格"))+"\n长按工具球可自定义按键",Toast.LENGTH_LONG).show();
         }
     }
-    private boolean mouseAllowed() { return mouseEnabled && nativeStarted && resumed && !closing && !appliedPause && !stateBusy; }
-    private boolean touchKeysAllowed() { return !mouseEnabled && nativeStarted && resumed && !closing && !appliedPause && !stateBusy; }
+    private boolean mouseAllowed() { return mouseEnabled && nativeStarted && session.resumed && !closing && !session.appliedPause && !session.busy(); }
+    private boolean touchKeysAllowed() { return !mouseEnabled && nativeStarted && session.resumed && !closing && !session.appliedPause && !session.busy(); }
     private void releaseToolKeys() {
         for(Button button:toolKeys)releaseTouch(button);
         applyPendingInput(); refreshInputButton();
@@ -337,10 +370,16 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     case "save":stateTask(StateSlots.QUICK,false);break;
                     case "load":stateTask(StateSlots.QUICK,true);break;
                     case "states":states();break;
+                    case "speed":speed();break;
+                    case "shot":screenshot();break;
+                    case "user":userDisk();break;
+                    case "previous":previousDisk(1);break;
+                    case "rewind":history(true);break;
+                    case "undo":history(false);break;
                     case "disks":disks();break;
                     case "driveA":chooseDisk(0);break;
                     case "driveB":chooseDisk(1);break;
-                    case "pause":userPaused=!userPaused;if(!userPaused&&!focusGranted)requestFocus();applyPause();break;
+                    case "pause":session.userPaused=!session.userPaused;if(!session.userPaused&&!session.focusGranted)requestFocus();applyPause();break;
                 }
             }));
         }
@@ -384,7 +423,16 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     private void updateInputMode() {
         if (!nativeStarted || closing) return;
-        mouseSuggested = inputMode == INPUT_AUTO && inputPreset == null && suggestedPreset == null && !mouseEnabled && Native.mouseActivity();
+        mouseSuggested = inputMode == INPUT_AUTO && inputPreset == null && suggestedPreset == null && !mouseEnabled &&
+                (Native.mouseActivity() || getIntent().getBooleanExtra("mouseHint",false) || (playing!=null && playing.suggestMouse));
+        if(mouseSuggested && !offeredMouse && session.ready() && !session.appliedPause){
+            offeredMouse=true;
+            SharedPreferences prefs=getSharedPreferences("player",MODE_PRIVATE);
+            if(!prefs.getBoolean(inputPreference+".mouseOffer",false)){
+                prefs.edit().putBoolean(inputPreference+".mouseOffer",true).apply();
+                toast("检测到鼠标支持 · 展开工具球，点“试用鼠标”切换触控板");
+            }
+        }
         applyPendingInput();
         refreshInputButton();
     }
@@ -438,7 +486,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         Native.mouse(0, 0, mouseButtons | gestureButtons | mask); Native.mouse(0, 0, mouseButtons | gestureButtons);
     }
     private boolean padTouch(View view, MotionEvent event) {
-        if (closing || !nativeStarted || appliedPause || stateBusy) return true;
+        if (closing || !nativeStarted || session.appliedPause || session.busy()) return true;
+        if(zoom.touch(event,this::cancelMouse))return true;
         int action = event.getActionMasked(), pointer = event.getActionIndex();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) touchPointers = event.getPointerCount();
         float speed = mouseEnabled ? new float[]{0.6f, 1f, 1.6f}[mouseSpeed] : 1f;
@@ -516,13 +565,13 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             boolean shortDirection = getIntent().getBooleanExtra("shortDirections", false) &&
                     ((code>=273 && code<=276)||code==258||code==260||code==262||code==264);
             Runnable holdDirection = () -> {
-                if (touchedKeys.containsKey(button) && !appliedPause && !closing) Native.key(code, true);
+                if (touchedKeys.containsKey(button) && !session.appliedPause && !closing) Native.key(code, true);
             };
             button.setOnTouchListener((view, event) -> {
                 if (closing) return true;
                 int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
-                    if(!nativeStarted||appliedPause||stateBusy)return true;
+                    if(!nativeStarted||session.appliedPause||session.busy())return true;
                     boolean first=!touchedKeys.containsValue(code);
                     touchedKeys.put(view,code);if(first)Native.key(code,true);view.setPressed(true);
                     if (shortDirection && first) {
@@ -541,7 +590,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 return true;
             });
             button.setOnClickListener(v->{
-                if(!touchClick[0] && nativeStarted && !closing && !appliedPause && !stateBusy){Native.key(code,true);Native.key(code,false);}
+                if(!touchClick[0] && nativeStarted && !closing && !session.appliedPause && !session.busy()){Native.key(code,true);Native.key(code,false);}
             });
         }
         return button;
@@ -586,14 +635,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         cancelMouse();
         if (floatingTools != null) floatingTools.cancelInteraction();
         if (!nativeStarted || closing) { playTime.running(false, SystemClock.elapsedRealtime()); return; }
-        boolean shouldPause = userPaused || !resumed || !focusGranted || openDialogs > 0 || stateBusy || autoSaving || !startupReported || startupFailed;
-        if (shouldPause != appliedPause) {
-            Native.pause(shouldPause); appliedPause = shouldPause;
-            if (!shouldPause) sessionRevision++;
-        }
+        boolean shouldPause = session.shouldPause();
+        if (session.applyPause(shouldPause)) Native.pause(shouldPause);
         playTime.running(!shouldPause, SystemClock.elapsedRealtime());
         if (shouldPause) { touchedKeys.clear(); applyPendingInput(); refreshInputButton(); }
-        if (!shouldPause) everRunning = true;
         for (Button modifier : modifiers) { modifier.setSelected(false); modifier.setTextColor(Color.WHITE); }
     }
     private void checkpointPlayTime() {
@@ -608,10 +653,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private AlertDialog.Builder dialog() {
         return new AlertDialog.Builder(this) {
             @Override public AlertDialog show() {
-                openDialogs++; applyPause();
+                session.openDialogs++; applyPause();
                 AlertDialog opened = super.show();
                 opened.setOnDismissListener(ignored -> {
-                    openDialogs = Math.max(0, openDialogs - 1); applyPause();
+                    session.openDialogs = Math.max(0, session.openDialogs - 1); applyPause();
                 });
                 return opened;
             }
@@ -619,41 +664,133 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     private void menu() {
         long elapsed = playTime.elapsed(SystemClock.elapsedRealtime());
-        dialog().setTitle(gameName + "\n本次 " + PlayTime.format(elapsed) + " · 累计 " + PlayTime.format(previousPlayTime + elapsed)).setItems(new String[]{"返回游戏", "即时存档 / 读档", "数值修改器", "更换 / 取出磁盘", userPaused || !focusGranted ? "继续运行" : "暂停", "屏幕方向", "操作方式 / 鼠标", "本游戏音源设置", "更多设置", "退出游戏","自定义工具球"}, (dialog, index) -> {
-            if(index==10)toolOptions();
-            if (index == 1) states();
-            if (index == 3) disks();
-            if (index == 4) { userPaused = !(userPaused || !focusGranted); if (!userPaused && !focusGranted) requestFocus(); applyPause(); }
-            if (index == 5) {
-                dialog().setTitle("屏幕方向")
+        Map<String,Runnable> items=new LinkedHashMap<>();
+        items.put("即时存档 / 读档",this::states);
+        items.put("撤销读档 / 倒带",()->dialog().setTitle("恢复进度")
+                .setItems(new String[]{"撤销读档","游戏倒带 · "+(rewindEnabled?"已开启":"已关闭")},(d,i)->history(i==1)).show());
+        items.put("更换 / 取出磁盘",this::disks);
+        items.put(session.userPaused || !session.focusGranted ? "继续运行" : "暂停",()->{
+            session.userPaused = !(session.userPaused || !session.focusGranted);
+            if (!session.userPaused && !session.focusGranted) requestFocus();
+            applyPause();
+        });
+        items.put("变速 · "+speedLabel(),this::speed);
+        items.put("截图 / 相册 / 画面",()->dialog().setTitle("游戏画面")
+                .setItems(new String[]{"保存截图","查看相册","还原双指缩放","屏幕方向","画面比例","将当前画面设为封面"},(d,i)->{
+                    switch(i){
+                        case 0:screenshot();break;
+                        case 1:GameAlbum.open(this,gameDir(),this::dialog);break;
+                        case 2:zoom.reset();break;
+                        case 3:orientationSettings();break;
+                        case 4:aspectSettings();break;
+                        case 5:captureCover();break;
+                    }
+                }).show());
+        items.put("操作方式 / 鼠标",this::inputSettings);
+        items.put("数值修改器",()->{
+            if (memoryEditor==null) memoryEditor=new MemoryEditorUi(this,this::dialog,stateIo,gameDir(),()->session.revision++);
+            memoryEditor.open();
+        });
+        items.put(platform==98?"DOS 文件访问与启动诊断":"机器信息",this::showAccess);
+        items.put("更多设置",this::moreSettings);
+        items.put("退出游戏",this::confirmExit);
+        String[] labels=items.keySet().toArray(new String[0]);
+        dialog().setTitle(gameName + "\n本次 " + PlayTime.format(elapsed) + " · 累计 " + PlayTime.format(previousPlayTime + elapsed))
+                .setItems(labels,(d,i)->items.get(labels[i]).run()).setNegativeButton("返回游戏",null).show();
+    }
+    private void orientationSettings(){
+        dialog().setTitle("屏幕方向")
                         .setSingleChoiceItems(new String[]{"自动旋转", "固定横屏", "固定竖屏"}, orientationMode, (picker, choice) -> {
                             orientationMode = choice;
                             saveDisplayOption("display_orientation", new String[]{"AUTO", "LANDSCAPE", "PORTRAIT"}[choice]);
                             applyOrientation(); picker.dismiss();
                         }).setNegativeButton("取消", null).show();
-            }
-            if (index == 6) inputSettings();
-            if (index == 7) soundSettings();
-            if (index == 8) dialog().setTitle("更多设置")
-                    .setItems(new String[]{"提交磁盘写入", "复位机器", "将当前画面设为封面", "恢复声音输出", "画面比例", "实际音频输出"}, (settings, which) -> {
+    }
+    private void moreSettings(){
+        dialog().setTitle("更多设置")
+                    .setItems(new String[]{"提交磁盘写入", "复位机器", "自定义工具球", "恢复声音输出", "本游戏音源设置", "实际音频输出","启动兼容性反馈"}, (settings, which) -> {
+                        if(which==6){ reportBoot(); return; }
                         if (which == 0) Native.flush();
-                        else if (which == 2) captureCover();
+                        else if (which == 2) toolOptions();
                         else if (which == 3) { Native.audioChanged(); requestFocus(); applyPause(); }
-                        else if (which == 4) aspectSettings();
+                        else if (which == 4) soundSettings();
                         else if (which == 5) dialog().setTitle("实际音频输出").setMessage(HostAudio.route(this, Native.audioDevice()) + "\n\n" + Native.audioInfo()).setPositiveButton("关闭", null).show();
                         else dialog().setTitle("复位机器？").setMessage("尚未在游戏内保存的进度会丢失。")
-                                .setPositiveButton("复位", (a, b) -> { sessionRevision++; Native.reset(); }).setNegativeButton("取消", null).show();
+                                .setPositiveButton("复位", (a, b) -> { session.revision++; Native.reset(); }).setNegativeButton("取消", null).show();
                     }).setNegativeButton("关闭", null).show();
-            if (index == 2) {
-                if (memoryEditor==null) memoryEditor=new MemoryEditorUi(this,this::dialog,stateIo,new java.io.File(getIntent().getStringExtra("directory")),()->sessionRevision++);
-                memoryEditor.open();
-            }
-            if (index == 9) confirmExit();
-        }).show();
     }
     private StateSlots stateSlots() { return new StateSlots(new java.io.File(getIntent().getStringExtra("directory"))); }
+    private String speedLabel(){return speedPercent==0 ? "全速" : speedPercent+"%";}
+    private void speed(){
+        int[] values={50,100,150,200,0};
+        int selected=0;
+        for(int i=0;i<values.length;i++)if(speedPercent==values[i])selected=i;
+        dialog().setTitle("本局速度 · 立即生效").setSingleChoiceItems(new String[]{"50%","100%","150%","200%","全速 · 静音"},selected,(d,i)->{
+            speedPercent=values[i];Native.speed(speedPercent);d.dismiss();toast("模拟速度 · "+speedLabel());
+        }).setNegativeButton("取消",null).show();
+    }
+    private void screenshot(){
+        stateIo.execute(()->{
+            try {GameAlbum.save(gameDir());postUi(()->toast("截图已保存到本游戏相册"));}
+            catch(Exception e){postUi(()->toast("截图失败 · "+e.getMessage()));}
+        });
+    }
+    private void showAccess(){
+        String events=new String(Native.dosAccess(),DosLibrary.OEM);
+        String details=Native.machineInfo()+"\n"+Native.audioInfo();
+        if(platform==98){
+            details+="\n\n实模式 INT 21h · 最近 96 条路径操作\nDOS 2 文件不存在，3 路径不存在，5 拒绝访问。探测失败不一定是故障。\n"+
+                    (events.isEmpty()?"暂无文件调用，直接读扇区的游戏可能不经过 DOS。":events);
+            if(playing!=null)details+="\n"+playing.diagnostic;
+        }
+        TextView text=new TextView(this);
+        text.setTextIsSelectable(true);text.setText(details);text.setPadding(32,16,32,16);
+        ScrollView view=new ScrollView(this);view.addView(text);
+        dialog().setTitle("运行诊断 · 仅本机").setView(view).setPositiveButton("关闭",null).show();
+    }
+    private void history(boolean rewind){
+        if(session.busy() || closing)return;
+        AlertDialog loading=dialog().setTitle("读取历史…").setCancelable(false).show();
+        stateIo.execute(()->{
+            StateSlots slots=stateSlots();
+            int[] ids=slots.history(rewind);
+            List<android.graphics.Bitmap> previews=new ArrayList<>();
+            List<String> labels=new ArrayList<>();
+            for(int id:ids){previews.add(slots.thumbnail(id));labels.add(slots.label(id));}
+            postUi(()->{
+                if(closing){loading.dismiss();return;}
+                LinearLayout body=Ui.column(this);
+                TextView hint=new TextView(this);
+                hint.setText((rewind?"运行中每 10 秒保留一个进度，最多 6 个。回退会移除选中及更新的倒带点。":"读档前保留最近 3 次进度，点击一项撤销。")+
+                    "磁盘上的写入不会回退。"+(ids.length==0?"\n暂无历史记录":""));
+                hint.setPadding(24,12,24,12);body.addView(hint);
+                AlertDialog[] root={null};
+                for(int n=0;n<ids.length;n++){
+                    int id=ids[n];String label=labels.get(n);
+                    LinearLayout line=Ui.row(this);
+                    ImageView preview=new ImageView(this);preview.setImageBitmap(previews.get(n));
+                    line.addView(preview,Ui.dp(this,104),Ui.dp(this,72));
+                    line.addView(Ui.button(this,label,()->{
+                        dialog().setTitle("恢复所选进度？").setMessage(label+"\n磁盘内容保持当前状态。")
+                            .setPositiveButton("恢复",(d,w)->{stateTask(id,true);root[0].dismiss();})
+                            .setNegativeButton("取消",null).show();
+                    }),new LinearLayout.LayoutParams(0,Ui.dp(this,72),1));
+                    body.addView(line);
+                }
+                ScrollView scroll=new ScrollView(this);scroll.addView(body);
+                AlertDialog.Builder menu=dialog().setTitle(rewind?"游戏倒带":"撤销读档").setView(scroll).setNegativeButton("关闭",null);
+                if(rewind)menu.setPositiveButton(rewindEnabled?"停用倒带":"开启倒带",(d,w)->{
+                    rewindEnabled=!rewindEnabled;
+                    getSharedPreferences("player",MODE_PRIVATE).edit().putBoolean(inputPreference+".rewind",rewindEnabled).apply();
+                    handler.removeCallbacks(rewindTimer);
+                    if(rewindEnabled){nextPoint=playTime.elapsed(SystemClock.elapsedRealtime())+10000;handler.postDelayed(rewindTimer,1000);}
+                });
+                root[0]=menu.show();loading.dismiss();
+            });
+        });
+    }
     private void states() {
-        if (stateBusy || autoSaving) return;
+        if (session.busy()) return;
         StateSlots slots=stateSlots();
         java.util.function.IntConsumer choose=slot -> {
             dialog().setTitle(slots.label(slot)).setItems(new String[]{"保存当前进度","读取此槽","删除此槽","编辑存档备注"},(actions,choice)-> {
@@ -695,7 +832,17 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 String label=slots.label(slot);
                 Button button=Ui.button(this,label.replace(" · ","\n"),()-> { choose.accept(slot); picker[0].dismiss(); });
                 button.setContentDescription(label);
-                line.addView(button,new LinearLayout.LayoutParams(0,Ui.dp(this,60),1));
+                LinearLayout cell=Ui.column(this);
+                ImageView preview=new ImageView(this);
+                preview.setAdjustViewBounds(true);
+                preview.setOnClickListener(v->button.performClick());
+                cell.addView(preview,new LinearLayout.LayoutParams(-1,Ui.dp(this,78)));
+                stateIo.execute(()->{
+                    android.graphics.Bitmap image=slots.thumbnail(slot);
+                    postUi(()->{if(image!=null)preview.setImageBitmap(image);else preview.setVisibility(View.GONE);});
+                });
+                cell.addView(button,new LinearLayout.LayoutParams(-1,-2));
+                line.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
             }
             grid.addView(line);
         }
@@ -712,36 +859,36 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 .setPositiveButton("知道了",null).show()).setNegativeButton("返回游戏",null).show();
     }
     private void stateTask(int slot,boolean load) {
-        if (stateBusy || autoSaving || closing || !startupReported || startupFailed) return;
-        stateBusy=true; applyPause();
+        if (session.busy() || closing) return;
+        session.beginOperation(); applyPause();
         AlertDialog progress=dialog().setTitle(load ? "正在读档…" : "正在保存…").setMessage(StateSlots.title(slot)).setCancelable(false).show();
         stateIo.execute(()-> {
             String error=null;
             boolean restart = false;
-            try { if (load) stateSlots().load(slot); else stateSlots().save(slot); }
+            try { if (load) stateSlots().loadWithUndo(slot); else stateSlots().save(slot); }
             catch (StateSlots.RestartRequired required) { restart = true; }
             catch (Exception exception) { error=exception.getMessage(); }
             String result=error;
             boolean restartRequired = restart;
             postUi(()-> {
-                stateBusy=false;
+                session.finishOperation();
                 if (isFinishing() || closing) { progress.dismiss(); return; }
                 if (restartRequired) {
                     progress.dismiss(); restartForState(slot); return;
                 }
                 if (result!=null) dialog().setTitle(load ? "读档未完成" : "保存未完成").setMessage(result).setPositiveButton("知道了",null).show();
                 else {
-                    if (load) sessionRevision++;
+                    if (load){session.revision++;Arrays.fill(lastDisk,"");}
                     Toast.makeText(this, (load ? "已读取 · " : "已保存 · ") + StateSlots.title(slot), Toast.LENGTH_SHORT).show();
                 }
                 progress.dismiss();
-                if (autoPending) { autoPending = false; saveAutomatic(); }
+                if (session.takePendingSave()) saveAutomatic();
                 applyPause();
             });
         });
     }
     private void restartForState(int slot) {
-        stateBusy = true; applyPause(); checkpointPlayTime();
+        session.beginOperation(); applyPause(); checkpointPlayTime();
         AlertDialog progress = dialog().setTitle("正在保护切换前进度…").setCancelable(false).show();
         stateIo.execute(() -> {
             try {
@@ -749,14 +896,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if (game == null) throw new java.io.IOException("找不到本游戏记录");
                 StateSlots slots = stateSlots();
                 slots.restore(game, platform, slot);
-                if ("ON".equals(game.machineOptions.get("midi_enabled"))) new SoundFonts(this).prepareSelected();
+                if ("ON".equals(game.machineOptions.get("midi_enabled"))) GameBackup.soundFont(this,gameDir());
                 slots.save(slot == StateSlots.AUTO ? StateSlots.BEFORE_RESTART : StateSlots.AUTO);
             } catch (Exception failure) {
                 postUi(() -> {
-                    stateBusy = false;
+                    session.finishOperation();
                     dialog().setTitle("未能切换存档，当前进度已保留").setMessage(failure.getMessage()).setPositiveButton("返回游戏", null).show();
                     progress.dismiss();
-                    if (autoPending) { autoPending = false; saveAutomatic(); }
+                    if (session.takePendingSave()) saveAutomatic();
                     applyPause();
                 });
                 return;
@@ -843,17 +990,35 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             displayAspect = values[choice]; saveDisplayOption("display_aspect", displayAspect); screen.requestLayout(); picker.dismiss();
         }).setNegativeButton("取消", null).show();
     }
+    private void reportBoot() {
+        String hard=getIntent().getStringExtra("disk");
+        if(platform!=98 || hard==null || !hard.toLowerCase(Locale.ROOT).endsWith(".hdi")){
+            dialog().setTitle("启动兼容性").setMessage("请从游戏管理检查启动文件、系统盘和盘位。").setPositiveButton("知道了",null).show();
+            return;
+        }
+        dialog().setTitle("当前硬盘的启动结果").setItems(new String[]{"已进入游戏正文","片头后黑屏或反复要求换盘"},(d,i)->{
+            String file=new java.io.File(hard).getName();
+            stateIo.execute(()->{
+                try {
+                    new GameLibrary(this,platform).updateGame(getIntent().getStringExtra("gameId"),game->{
+                        if(game.disk(file)==null)throw new java.io.IOException("硬盘记录已变化");
+                        game.confirmedDisk=i==0 ? file : "";
+                    });
+                    postUi(()->Toast.makeText(this,i==0?"已记录本盘可进入游戏":"请退出后从游戏管理 → 启动环境与盘位调整辅助 B 盘，再重新启动",Toast.LENGTH_LONG).show());
+                } catch(Exception error){ postUi(()->Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show()); }
+            });
+        }).show();
+    }
     private void saveAutomatic() {
-        if (!everRunning || closing || startupFailed || autoSaving || autoSavedRevision == sessionRevision) return;
-        if (stateBusy) { autoPending = true; return; }
-        autoSaving = true; applyPause();
-        long revision = sessionRevision;
+        if (closing || !session.beginAutoSave()) return;
+        applyPause();
+        long revision = session.revision;
         stateIo.execute(() -> {
             String error = null;
-            try { stateSlots().save(StateSlots.AUTO); autoSavedRevision = revision; } catch (Exception exception) { error = exception.getMessage(); }
+            try { stateSlots().save(StateSlots.AUTO); session.autoSavedRevision = revision; } catch (Exception exception) { error = exception.getMessage(); }
             String result = error;
             postUi(() -> {
-                autoSaving = false;
+                session.finishOperation();
                 if (closing) return;
                 if (result != null) Toast.makeText(this, "会话保存未完成：" + result, Toast.LENGTH_LONG).show();
                 applyPause();
@@ -890,32 +1055,77 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         cancelMouse();
-        layoutPlayer(); immersive();
+        zoom.reset();layoutPlayer(); immersive();
         floatingTools.cancelInteraction();
     }
+    private String role(Library.Disk disk){
+        if(playing==null)return "";
+        String role=playing.roles.getOrDefault(disk.file.getName(),"");
+        if(role.isEmpty() && playing.generatedMedia.containsKey(disk.file.getName()))
+            role=playing.generatedMedia.get(disk.file.getName()).role.equals("save")?"空白存档盘":"";
+        return role.isEmpty() ? "" : " · "+role;
+    }
+    private Library.Disk byPath(String path){
+        for(Library.Disk disk:gameDisks)if(disk.file.getAbsolutePath().equals(path))return disk;
+        return null;
+    }
+    private void userDisk(){
+        Library.Disk user=playing==null ? null : playing.disk(playing.userDisk);
+        if(user==null){chooseDisk(1);return;}
+        if(user.file.getAbsolutePath().equals(Native.disk(1))){toast("用户盘已在软驱 B");return;}
+        mountDisk(1,user.file.getAbsolutePath(),0);
+    }
+    private void previousDisk(int drive){
+        if(byPath(lastDisk[drive])==null){toast("本次会话还没有上张盘");return;}
+        mountDisk(drive,lastDisk[drive],lastIndex[drive]);
+    }
     private void disks() {
-        String[] labels = new String[2];
+        List<String> labels=new ArrayList<>();
         for (int drive = 0; drive < 2; drive++) {
             String path = Native.disk(drive);
             String name = mediaNames.getOrDefault(path, new java.io.File(path).getName());
             int index = Native.diskIndex(drive);
-            for (Library.Disk disk : gameDisks) if (disk.file.getAbsolutePath().equals(path)) name = disk.label(index);
-            labels[drive] = (drive == 0 ? "软驱 A：" : "软驱 B：") + (path.isEmpty() ? "空" : name);
+            Library.Disk disk=byPath(path);
+            if(disk!=null)name=disk.label(index)+role(disk);
+            labels.add((drive == 0 ? "软驱 A：" : "软驱 B：") + (path.isEmpty() ? "空" : name));
         }
-        AlertDialog.Builder picker = dialog().setTitle("更换 / 取出磁盘").setItems(labels, (choose, drive) -> chooseDisk(drive)).setNegativeButton("返回游戏", null);
+        List<Runnable> actions=new ArrayList<>();
+        actions.add(()->chooseDisk(0));actions.add(()->chooseDisk(1));
+        Library.Disk user=playing==null?null:playing.disk(playing.userDisk);
+        if(user!=null && !Native.disk(1).equals(user.file.getAbsolutePath())){
+            labels.add("B 换入用户盘 · "+user.name);actions.add(this::userDisk);
+        }
+        for(int i=0;i<2;i++){
+            int drive=i;Library.Disk previous=byPath(lastDisk[i]);
+            if(previous==null)continue;
+            labels.add((i==0?"A":"B")+" 换回 · "+previous.label(lastIndex[i]));
+            actions.add(()->previousDisk(drive));
+        }
+        AlertDialog.Builder picker = dialog().setTitle("更换 / 取出磁盘").setItems(labels.toArray(new String[0]), (choose, i) -> actions.get(i).run()).setNegativeButton("返回游戏", null);
         if (platform == 98) picker.setNeutralButton("新建存档盘", (dialog, which) -> createSaveDisk());
         picker.show();
     }
     private void mountDisk(int drive, String path, int index) {
-        if (stateBusy || closing) return;
-        stateBusy = true; applyPause();
+        if (session.busy() || closing) return;
+        String old=Native.disk(drive);
+        Library.Disk current=byPath(old);
+        if(current!=null && role(current).contains("系统盘")){
+            dialog().setTitle("换出系统盘？").setMessage("仅在游戏提示换盘时操作，继续运行可能需要换回此盘。")
+                .setPositiveButton("换出",(d,w)->changeDisk(drive,path,index)).setNegativeButton("取消",null).show();
+        }else changeDisk(drive,path,index);
+    }
+    private void changeDisk(int drive,String path,int index){
+        if(session.busy() || closing)return;
+        String old=Native.disk(drive);int oldIndex=Native.diskIndex(drive);
+        session.beginOperation(); applyPause();
         stateIo.execute(() -> {
             String result = Native.mountResult(drive, path, index);
             postUi(() -> {
-                stateBusy = false;
+                session.finishOperation();
                 if (closing) return;
                 if (result.isEmpty()) {
-                    sessionRevision++;
+                    if(!old.isEmpty()){lastDisk[drive]=old;lastIndex[drive]=oldIndex;}
+                    session.revision++;
                     String name=mediaNames.getOrDefault(path,new java.io.File(path).getName());
                     for(Library.Disk disk:gameDisks)if(disk.file.getAbsolutePath().equals(path)){name=disk.label(index);break;}
                     Toast.makeText(this,(drive==0?"软驱 A":"软驱 B")+(path.isEmpty()?" 已退盘":" 已装入 "+name),Toast.LENGTH_SHORT).show();
@@ -931,14 +1141,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     }
                     dialog().setTitle("换盘未完成").setMessage(detail).setPositiveButton("知道了", null).show();
                 }
-                if (autoPending) { autoPending = false; saveAutomatic(); }
+                if (session.takePendingSave()) saveAutomatic();
                 applyPause();
             });
         });
     }
     private void createSaveDisk() {
-        if (stateBusy || closing) return;
-        stateBusy = true; applyPause();
+        if (session.busy() || closing) return;
+        session.beginOperation(); applyPause();
         AlertDialog progress = dialog().setTitle("正在创建 1.2 MB 存档盘…").setCancelable(false).show();
         stateIo.execute(() -> {
             Library.Disk disk = null;
@@ -959,7 +1169,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             GameLibrary.Game current = updated;
             String failure = error;
             postUi(() -> {
-                stateBusy = false;
+                session.finishOperation();
                 if (closing) { progress.dismiss(); return; }
                 if (failure != null) dialog().setTitle("创建未完成").setMessage(failure).setPositiveButton("知道了", null).show();
                 else {
@@ -969,7 +1179,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             (choose, drive) -> mountDisk(drive, created.file.getAbsolutePath(), 0)).setNegativeButton("保存到游戏库", null).show();
                 }
                 progress.dismiss();
-                if (autoPending) { autoPending = false; saveAutomatic(); }
+                if (session.takePendingSave()) saveAutomatic();
                 applyPause();
             });
         });
@@ -983,7 +1193,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if ((!disk.file.getAbsolutePath().equals(otherPath) || index != otherIndex)
                         && (!disk.file.getAbsolutePath().equals(currentPath) || index != currentIndex)) available.add(new GameLibrary.Media(disk, index));
         if (available.isEmpty() && currentPath.isEmpty()) { Toast.makeText(this, "没有可换入的其他软盘", Toast.LENGTH_LONG).show(); return; }
-        String[] names = available.stream().map(GameLibrary.Media::label).toArray(String[]::new);
+        String[] names = available.stream().map(m->m.label()+role(m.disk)).toArray(String[]::new);
         AlertDialog.Builder chooser=dialog().setTitle((drive==0?"软驱 A":"软驱 B")+" · 选择换入的磁盘").setItems(names, (dialog, item) -> {
             GameLibrary.Media selected = available.get(item);
             mountDisk(drive, selected.disk.file.getAbsolutePath(), selected.index);
@@ -1004,18 +1214,18 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         closing = true; handler.removeCallbacks(statusUpdate);
         handler.removeCallbacks(timeCheckpoint);
         if (nativeStarted) Native.pause(true);
-        long revision = sessionRevision;
+        long revision = session.revision;
         Toast.makeText(this, "正在退出并提交磁盘写入…", Toast.LENGTH_SHORT).show();
         stateIo.execute(() -> {
             String error = null;
-            if (saveSession && nativeStarted && everRunning && !startupFailed && autoSavedRevision != revision) {
-                try { stateSlots().save(StateSlots.AUTO); autoSavedRevision = revision; } catch (Exception exception) { error = exception.getMessage(); }
+            if (saveSession && nativeStarted && session.needsSave(revision)) {
+                try { stateSlots().save(StateSlots.AUTO); session.autoSavedRevision = revision; } catch (Exception exception) { error = exception.getMessage(); }
             }
             if (error != null) {
                 String failure = error;
                 postUi(() -> {
-                    closing = false; userPaused = true; appliedPause = true;
-                    if (resumed) postUi(statusUpdate);
+                    closing = false; session.userPaused = true; session.appliedPause = true;
+                    if (session.resumed) postUi(statusUpdate);
                     dialog().setTitle("退出存档未完成").setMessage(failure)
                             .setPositiveButton("重试退出", (dialog, which) -> stop())
                             .setNeutralButton("退出但不保存", (dialog, which) -> stop(false))
@@ -1033,7 +1243,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         else confirmExit();
     }
     @Override protected void onResume() {
-        super.onResume(); resumed = true;
+        super.onResume(); session.resumed = true;
         handler.removeCallbacks(statusUpdate);
         if (nativeStarted && !closing) postUi(statusUpdate);
         handler.removeCallbacks(timeCheckpoint); handler.postDelayed(timeCheckpoint, 60000);
@@ -1041,14 +1251,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         applyPause();
     }
     private void requestFocus() {
-        focusGranted = audio != null && audio.requestAudioFocus(audioFocus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        session.focusGranted = audio != null && audio.requestAudioFocus(audioFocus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
     }
     private void routeChanged() {
         handler.removeCallbacks(rebuildAudio);
         handler.postDelayed(rebuildAudio, 400);
     }
     @Override protected void onPause() {
-        resumed = false; focusGranted = false; applyPause();
+        session.resumed = false; session.focusGranted = false; applyPause();
         if (memoryEditor != null) memoryEditor.cancelSearch();
         handler.removeCallbacks(statusUpdate); handler.removeCallbacks(timeCheckpoint);
         checkpointPlayTime();
@@ -1057,8 +1267,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         super.onPause();
     }
     @Override public void onAudioFocusChange(int change) {
-        focusGranted = change == AudioManager.AUDIOFOCUS_GAIN && resumed;
-        if (focusGranted) routeChanged();
+        session.focusGranted = change == AudioManager.AUDIOFOCUS_GAIN && session.resumed;
+        if (session.focusGranted) routeChanged();
         applyPause();
     }
     @Override public void surfaceCreated(SurfaceHolder holder) { Native.surface(holder.getSurface()); }
@@ -1077,7 +1287,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             String error = null;
             if (nativeStarted) {
                 Native.pause(true);
-                if (everRunning && !startupFailed && autoSavedRevision != sessionRevision)
+                if (session.needsSave(session.revision))
                     try { stateSlots().save(StateSlots.AUTO); } catch (Exception failure) { error = failure.getMessage(); }
                 Native.stop();
             }
@@ -1118,7 +1328,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = keyCode(event);
-        if (code >= 0 && nativeStarted && !closing && !appliedPause && !stateBusy) {
+        if (code >= 0 && nativeStarted && !closing && !session.appliedPause && !session.busy()) {
             if (event.getAction() == KeyEvent.ACTION_UP) Native.key(code, false);
             else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) Native.key(code, true);
             return true;

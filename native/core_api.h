@@ -3,6 +3,12 @@
 #include <cstdint>
 #include "memory_region.h"
 
+constexpr uint32_t NEC_CORE_ABI = 1;
+enum NecCapability : uint32_t {
+    NEC_EMBEDDED_DISKS=1u<<0,
+    NEC_HARD_DISK=1u<<1,
+    NEC_VERIFY_FLOPPY=1u<<2
+};
 struct NecHost {
     void (*video)(const uint32_t* rgba, unsigned width, unsigned height);
     void (*audio)(const int16_t* stereo, size_t frames, unsigned rate);
@@ -10,10 +16,12 @@ struct NecHost {
     void (*midi)(uint8_t byte);
     void (*warning)(const char* text);
     bool (*wantVideo)(unsigned width, unsigned height);
+    void (*dosFile)(unsigned op,const char* name,int result);
 };
 
 // Calls belong to one emulation thread. Keys use libretro/SDL 1 key numbers.
 struct NecCore {
+    uint32_t version, size, platform, capabilities;
     const char* name;
     bool (*open)(const char* directory, const char* disk, const char* secondDisk, int mode, NecHost host);
     void (*frame)();
@@ -34,4 +42,4 @@ struct NecCore {
     size_t (*memory)(NecMemoryRegion* regions, size_t capacity);
 };
 
-extern "C" __attribute__((visibility("default"))) const NecCore* nec_core();
+extern "C" __attribute__((visibility("default"))) const NecCore* nec_core_v1();
