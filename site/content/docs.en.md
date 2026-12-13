@@ -16,6 +16,21 @@ The first-launch guide covers importing, changing disks, controls, and saving. R
 
 The app runs imported copies; in-game saves are written to those copies. Selecting only an HDI does not grant access to a neighboring font file. Import that font separately through game management.
 
+## Progress, details and backups
+
+Use **游戏库** to find a game by name, favorite or category. Choose **进度 → 查看存档** to load a state from its preview. Tap a title to open the overview, disk, configuration and files tabs. The configuration tab includes the game’s controls and fonts.
+
+After exiting the game, choose **资料 → 备份完整游戏**. Store the resulting `.necsave` file privately. It includes the game’s disk copies, states and settings. **管理 → 恢复游戏备份** restores it as a new entry.
+
+## Missing PC-98 disks and installers
+
+1. Import the disks for one title together. If setup is incomplete, open **管理 → 待配置**, choose **追加磁盘**, and select images, a ZIP or a folder. The app skips duplicates and checks dependencies again.
+2. When DOS files are missing and the startup program and its dependencies can be verified, the app can prepare a separate writable environment. The verified ten-FDI edition of *Tokyo Twilight Busters* supports automatic installation.
+3. For other installers, open **磁盘 → 启动环境与盘位 → 手动安装到新硬盘**. Install to hard disk A from floppy B. Swap disks when prompted. Exit, select **启动已安装程序** and enter the installed program’s path.
+4. For a custom filesystem, try booting the original media with **使用现有盘位**. The player can display recent DOS file requests. Direct sector reads may leave no DOS records.
+
+**配置 → 智能内存建议** recommends 3, 7 or 13 MB of extended memory. This cannot replace conventional memory or missing drivers.
+
 ## Desktop and hardware exhibit
 
 Switch to the computer desktop under **设置 → 外观 → 主界面**. Double-click a game to start or resume it. Settings, updates, storage and game management open in desktop windows. Open **实机展厅** to rotate the two computer models and operate their drives, power switches and keyboards offline.
@@ -40,7 +55,7 @@ A short PC-98 direction press lasts one emulated frame by default. Games that mi
 
 Open **菜单 → 更换 / 取出磁盘**, choose floppy A or B as requested, and mount the required disk. Empty drives offer mount; occupied drives also offer eject. Select PC-88 D88 embedded disks by title or index.
 
-The picker can create a persistent 1.2 MB save disk. Hard disks are selected in the launch configuration. One floppy cannot occupy both drives at once.
+The picker can create a 1.2 MB save disk or swap a recognized user disk into B and back to the previous disk. One floppy cannot occupy both drives at once.
 
 ## States and resuming
 
@@ -48,13 +63,15 @@ Each game has **6 manual slots, 1 quick slot, and 1 automatic session slot**. **
 
 Backgrounding and normal exit save an automatic session. Choose resume or fresh restart on the next launch. States restore the machine and media selection while disks keep their current in-game saves. Restart after replacing BIOS or startup resources.
 
-States use streaming compression and older formats remain readable. To back up in-game saves, export the relevant disk through **游戏管理 → 管理磁盘文件 → 导出磁盘副本**.
+States use streaming compression and older formats remain readable. To back up in-game saves, export the relevant disk through **游戏详情 → 磁盘 → 管理磁盘文件 → 导出磁盘副本**.
 
 Select a saved slot to edit its note. Overwriting the slot starts a new snapshot with an empty note.
 
+**菜单 → 撤销读档 / 倒带** can undo up to three loads. Optional rewind keeps six checkpoints about ten seconds apart. Disk writes remain in place. Pinch to zoom, or use the menu to change speed, take a screenshot or reset zoom. Full speed mutes audio.
+
 ## Fonts and Japanese disk names
 
-Select or import fonts through **游戏管理 → 字库设置 · BMP / ROM**. Supported fonts include uncompressed 2048×2048 1-bit ANEX86 / NP2 / FREECG98 BMP files and FONT.ROM. BMP files are recognized by contents. Originals are retained and a runtime copy is used on the next launch.
+Select a font under **配置 → 字库设置 · BMP / ROM** in game details. Supported fonts include uncompressed 2048×2048 1-bit ANEX86 / NP2 / FREECG98 BMP files and FONT.ROM. The next fresh boot uses a copy. Check the loaded font in the player diagnostics.
 
 If Japanese disk names were decoded as GBK when extracted, **修复磁盘名称编码** previews GBK → Shift_JIS recovery. It changes library labels only.
 
@@ -74,10 +91,10 @@ Integers and BCD support writes, locks, undo, and named tables. Save a state bef
 
 ## Storage and cleanup
 
-Open **存储清理** and select a category and game to see file sizes and disk references. Select unused disks, states or leftovers to remove, or select individual states to recompress. The open page updates the list and reports how much space was freed. Original downloads use space separately.
+Open **管理 → 存储清理** and select a category and game to see file sizes and disk references. Select unused disks, states or leftovers to remove, or select individual states to recompress. The open page updates the list and reports how much space was freed. Original downloads use space separately.
 
 Export important disks before removing games or uninstalling. Android's Clear storage action removes the entire app library and its states.
 
 ## Checking for updates
 
-Open **最近更新** to check for stable releases or enable automatic checks. Allow notifications to receive update alerts. The app checks GitHub Releases and falls back to the official website. If the publisher provides an HTTPS mirror feed, enter its URL under **更新源与通知**. Android asks for confirmation before installing an update.
+Open **设置 → 最近更新** to check for stable releases or enable automatic checks. Allow notifications to receive update alerts. The app checks GitHub Releases and falls back to the official website. If the publisher provides an HTTPS mirror feed, enter its URL under **更新源与通知**. Android asks for confirmation before installing an update.

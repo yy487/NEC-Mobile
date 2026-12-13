@@ -1,7 +1,57 @@
 {
-  "fetchedAt": "2026-12-03T07:30:55.734Z",
-  "latestId": 467388128,
+  "fetchedAt": "2026-12-13T12:56:04.570Z",
+  "latestId": 480401310,
   "releases": [
+    {
+      "id": 480401310,
+      "tag": "v1.3",
+      "name": "NEC Mobile v1.3 · Android",
+      "publishedAt": "2026-12-13T12:55:31Z",
+      "prerelease": false,
+      "url": "https://github.com/yy487/NEC-Mobile/releases/tag/v1.3",
+      "body": "适用于 Android 8.0 及以上的 ARM64 设备，版本号 1.3（versionCode 32）。沿用 v1.2 的签名，可直接覆盖安装。请保留原应用，卸载会清除应用内的游戏副本与存档。\n\n1. **游戏库、进度、管理、设置。** 在游戏库按收藏或分类找游戏，在进度页看缩略图和读档。点游戏名称即可进入概览、磁盘、配置和资料。\n2. **查找缺盘与准备硬盘。** PC-98 会核对盘号、启动脚本和程序依赖。管理页会列出待配置的游戏，支持追加镜像、ZIP 或文件夹。可为符合条件的游戏建立独立可写 HDI，并保留原盘。\n3. **安装盘和用户盘。** 支持自动展开已验证的《東京トワイライトバスターズ》十盘版，其他安装器可手动安装到新硬盘。运行中可切到用户盘，再换回上一张盘。\n4. **进度保护与备份。** 支持三级撤销读档和可选倒带。倒带约每 10 秒记录一次，最多保留六个检查点，已写入磁盘的内容不会回滚。停止游戏后可将单款游戏备份为 `.necsave`，还原时创建新副本。\n5. **触控和画面。** 支持双指缩放、运行中调速、截图相册和每款游戏独立的工具球按键布局。全速时静音。\n6. **启动诊断。** 新导入的 PC-98 游戏会根据盘内信息建议扩展内存。菜单可查看字库、盘组和最近的 DOS 文件访问记录。直接读扇区的游戏可能没有 DOS 记录，专用格式请优先尝试原盘启动。\n\n## 下载\n\n- [Android ARM64 安装包（内置 BIOS）](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)\n- [Android 源码、模拟内核与许可文件](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip)\n- [使用文档](https://yy487.github.io/NEC-Mobile/docs/) · [English](https://yy487.github.io/NEC-Mobile/en/docs/) · [日本語](https://yy487.github.io/NEC-Mobile/ja/docs/)\n\n## SHA-256\n\n```text\n571dbde25cdcd5e34c36e99f202c45649c6ba24eb0940dc494a4d72be24d1b0f  NEC-Mobile-1.3-builtin-bios-arm64.apk\nde4b43a4678182dab98576d9fbfc0309e63f2a6afafb9f38bb442d4999b0f678  NEC-Mobile-1.3-sources.zip\n```\n",
+      "assets": [
+        {
+          "id": 874610758,
+          "name": "NEC-Mobile-1.3-builtin-bios-arm64.apk",
+          "size": 16390195,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk"
+        },
+        {
+          "id": 874610761,
+          "name": "NEC-Mobile-1.3-sources.zip",
+          "size": 14599271,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip"
+        }
+      ]
+    },
+    {
+      "id": 468730371,
+      "tag": "v1.2",
+      "name": "NEC Mobile v1.2 · Android",
+      "publishedAt": "2026-12-04T05:28:44Z",
+      "prerelease": false,
+      "url": "https://github.com/yy487/NEC-Mobile/releases/tag/v1.2",
+      "body": "适用于 Android 8.0 及以上的 ARM64 设备，版本号 1.2（versionCode 29）。可覆盖安装旧版，沿用原有游戏库、磁盘和存档。\n\n1. **导入与启动。** 首次引导可直接添加游戏。选择文件或文件夹即可识别多盘镜像、ZIP 和 PC-98 DOS 目录，混合包支持手选导入方式。需要确认启动盘位时，启动按钮始终可见。\n2. **可自定义的工具球。** 八个方位可以分配按键、快存、读档、换盘或指定软驱，也可以留空。游戏中长按工具球可编辑本游戏或全局布局。竖屏留白处提供可收起的 Enter 和空格。\n3. **电脑桌面。** 在设置中切换经典列表与日系电脑桌面。桌面支持触控板和双击续玩，设置、存储清理、最近更新和游戏管理在同一桌面中打开。\n4. **按项清理存储。** 可按游戏、磁盘、存档槽或残留勾选清理，支持单槽压缩。页面实时刷新占用和释放量，并显示磁盘被哪些盘位或存档引用。\n5. **离线实机展厅。** 旋转、缩放 PC-9801VM2 和 PC-8801mkIISR Model 30，直接操作电源、软驱和键盘，观察 CRT 的反馈。关于窗口可查看版本与作者署名。\n6. **内置 MIDI 音色。** 启用游戏 MIDI 后会自动使用 TimGM6mb 的 128 种通用乐器和 8 套鼓组。已有自选 SF2 的用户继续使用自己的音色。\n\n## 下载\n\n- 安装应用请选择 `NEC-Mobile-1.2-builtin-bios-arm64.apk`。\n- 对应的 Android 源码、内核、TimGM6mb 音色库与许可文件位于 `NEC-Mobile-1.2-sources.zip`。\n\n已安装 1.2 系列本地测试包的用户，可从本页下载正式版 APK 手动覆盖安装。\n",
+      "assets": [
+        {
+          "id": 830629782,
+          "name": "NEC-Mobile-1.2-builtin-bios-arm64.apk",
+          "size": 16287467,
+          "downloads": 8,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-builtin-bios-arm64.apk"
+        },
+        {
+          "id": 830629784,
+          "name": "NEC-Mobile-1.2-sources.zip",
+          "size": 14515217,
+          "downloads": 1,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.2/NEC-Mobile-1.2-sources.zip"
+        }
+      ]
+    },
     {
       "id": 467388128,
       "tag": "v1.1.0",
@@ -15,14 +65,14 @@
           "id": 826071708,
           "name": "NEC-Mobile-1.1.0-builtin-bios-arm64.apk",
           "size": 10238403,
-          "downloads": 0,
+          "downloads": 9,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-builtin-bios-arm64.apk"
         },
         {
           "id": 826071713,
           "name": "NEC-Mobile-1.1.0-sources.zip",
           "size": 8536972,
-          "downloads": 0,
+          "downloads": 1,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.1.0/NEC-Mobile-1.1.0-sources.zip"
         }
       ]
@@ -40,14 +90,14 @@
           "id": 816941277,
           "name": "NEC-Mobile-1.0-builtin-bios-arm64.apk",
           "size": 10207795,
-          "downloads": 15,
+          "downloads": 18,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-builtin-bios-arm64.apk"
         },
         {
           "id": 816941239,
           "name": "NEC-Mobile-1.0-sources.zip",
           "size": 8525307,
-          "downloads": 0,
+          "downloads": 1,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-sources.zip"
         }
       ]
@@ -65,7 +115,7 @@
           "id": 794930916,
           "name": "NEC-Mobile-0.26.12-arm64.apk",
           "size": 10123297,
-          "downloads": 3,
+          "downloads": 6,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.12-alpha/NEC-Mobile-0.26.12-arm64.apk"
         },
         {
@@ -90,7 +140,7 @@
           "id": 772659701,
           "name": "NEC-Mobile-0.26.8-arm64.apk",
           "size": 10086681,
-          "downloads": 3,
+          "downloads": 5,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.8-alpha/NEC-Mobile-0.26.8-arm64.apk"
         },
         {
@@ -115,7 +165,7 @@
           "id": 761646417,
           "name": "NEC-Mobile-0.26.6-arm64.apk",
           "size": 10004120,
-          "downloads": 5,
+          "downloads": 7,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.6-alpha/NEC-Mobile-0.26.6-arm64.apk"
         },
         {
@@ -140,7 +190,7 @@
           "id": 755118002,
           "name": "NEC-Mobile-0.26.4-arm64.apk",
           "size": 9740678,
-          "downloads": 4,
+          "downloads": 6,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.4-alpha/NEC-Mobile-0.26.4-arm64.apk"
         },
         {
@@ -165,7 +215,7 @@
           "id": 730126871,
           "name": "NEC-Mobile-0.26.3-arm64.apk",
           "size": 9592590,
-          "downloads": 6,
+          "downloads": 9,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.3-alpha/NEC-Mobile-0.26.3-arm64.apk"
         },
         {
@@ -190,7 +240,7 @@
           "id": 726125147,
           "name": "NEC-Mobile-0.26.1-arm64.apk",
           "size": 9376675,
-          "downloads": 3,
+          "downloads": 4,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.26.1-alpha/NEC-Mobile-0.26.1-arm64.apk"
         },
         {
@@ -215,7 +265,7 @@
           "id": 717271141,
           "name": "NEC-Mobile-0.2.4-alpha-arm64.apk",
           "size": 5496414,
-          "downloads": 7,
+          "downloads": 8,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v0.2.4-alpha/NEC-Mobile-0.2.4-alpha-arm64.apk"
         },
         {
