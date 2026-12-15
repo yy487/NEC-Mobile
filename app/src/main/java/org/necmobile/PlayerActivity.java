@@ -896,7 +896,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 if (game == null) throw new java.io.IOException("找不到本游戏记录");
                 StateSlots slots = stateSlots();
                 slots.restore(game, platform, slot);
-                if ("ON".equals(game.machineOptions.get("midi_enabled"))) GameBackup.soundFont(this,gameDir());
                 slots.save(slot == StateSlots.AUTO ? StateSlots.BEFORE_RESTART : StateSlots.AUTO);
             } catch (Exception failure) {
                 postUi(() -> {

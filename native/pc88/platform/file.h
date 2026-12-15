@@ -19,11 +19,11 @@ public:
     bool Seek(int32, SeekMethod);
     int32 Tellp();
     bool SetEndOfFile();
-    uint GetFlags() { return flags | (descriptor >= 0 ? open : 0); }
+    uint GetFlags() { return flags | (descriptor ? open : 0); }
     void SetLogicalOrigin(int32 origin) { logical = origin; }
     static bool FlushAll();
 private:
-    int descriptor = -1;
+    struct Media* descriptor = nullptr;
     uint flags = 0;
     int32 logical = 0;
     Error error = success;

@@ -40,15 +40,20 @@ final class BootEnvironment {
         return new String(value.getBytes(StandardCharsets.ISO_8859_1), DosLibrary.OEM);
     }
     File asset(String path, String filename) throws IOException {
-        File directory = new File(library.legacy.root, "dos-resources/v1");
+        boolean disk=path.endsWith(".hdi") || path.endsWith(".fdi");
+        if(path.equals("boot/freedos-v2.hdi")) filename="builtin-freedos-v2.hdi";
+        File directory = new File(library.legacy.root, disk?"dos-resources/v2":"dos-resources/v1");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法准备启动资源目录");
         File target = new File(directory, filename);
         if (target.isFile()) return target;
-        File temporary = File.createTempFile("resource-", ".pending", directory);
+        File temporary = new File(directory, UUID.randomUUID()+".pending");
         try {
-            try (InputStream input = context.getAssets().open("dos/" + path); FileOutputStream output = new FileOutputStream(temporary)) {
-                if (Library.copy(input, output, 256L * 1024 * 1024) == 0) throw new IOException("内置启动资源为空");
-                output.getFD().sync();
+            try (InputStream input = context.getAssets().open("dos/" + path)) {
+                if(disk) MediaInput.create(input,temporary,MediaInput.NORMAL,path.equals("boot/freedos-v2.hdi"));
+                else try(FileOutputStream output=new FileOutputStream(temporary)) {
+                    if (Library.copy(input,output,256L<<20)==0) throw new IOException("内置启动资源为空");
+                    output.getFD().sync();
+                }
             }
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             return target;
@@ -284,8 +289,9 @@ final class BootEnvironment {
         }
         File directory = library.directory(game);
         File template=plan.extendOnly ? facts.keySet().iterator().next().file : asset("boot/freedos-v2.hdi", "freedos-v2.hdi");
-        plan.checkSpace(directory,facts.keySet(),template.length());
-        if(tbs && directory.getUsableSpace()<template.length()+(30L<<20)+(14L<<20))
+        long templateBytes=MediaInput.size(template);
+        plan.checkSpace(directory,facts.keySet(),templateBytes);
+        if(tbs && directory.getUsableSpace()<templateBytes+(30L<<20)+(14L<<20))
             throw new IOException("空间不足，请为解包文件和安装硬盘预留约 76 MB");
         File stage = new File(directory, "dos-install-" + UUID.randomUUID());
         if (!stage.mkdir()) throw new IOException("无法创建多盘安装暂存目录");
@@ -326,6 +332,7 @@ final class BootEnvironment {
             Native.buildDosDisk(template.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]),
                     root ? null : installedStartup(entry), root ? null : autoexec.getBytes(DosLibrary.OEM), root, plan.auxiliary);
             if (!signature.equals(plan.signature(facts.keySet())+(tbs?"\ntbs-shell-v1":""))) throw new IOException("准备期间源盘发生变化，请重新识别");
+            MediaInput.convert(temporary,MediaInput.level(context));
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             Library.Disk installed = new Library.Disk("游戏硬盘 · "+plan.describe(), target);
             game.media.add(installed);
@@ -381,6 +388,7 @@ final class BootEnvironment {
         File temporary = new File(directory, id + ".pending.fdi"), target = new File(directory, id + ".fdi");
         try {
             Native.prepareFloppy(template.getAbsolutePath(), temporary.getAbsolutePath(), startup, config, files, names, label);
+            MediaInput.convert(temporary,MediaInput.level(context));
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
         } finally { temporary.delete(); }
         return new Library.Disk(name, target, Collections.singletonList(""));

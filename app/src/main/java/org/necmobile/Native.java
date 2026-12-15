@@ -4,6 +4,13 @@ import android.view.Surface;
 
 final class Native {
     static { System.loadLibrary("nec_host"); }
+    static native void bindAssets(android.content.res.AssetManager assets);
+    static native long pack(java.io.InputStream input, String output, long limit, int level, boolean share) throws java.io.IOException;
+    static native long mediaOpen(String path) throws java.io.IOException;
+    static native int mediaRead(long handle, byte[] data, int offset, int count) throws java.io.IOException;
+    static native long mediaSeek(long handle, long offset, int whence) throws java.io.IOException;
+    static native void mediaClose(long handle);
+    static native long mediaSize(String path) throws java.io.IOException;
     static native boolean start(int platform, String directory, String disk, String secondDisk, int mode, int firstIndex, int secondIndex, boolean mouseEnabled);
     static native void surface(Surface surface);
     static native void key(int code, boolean down);

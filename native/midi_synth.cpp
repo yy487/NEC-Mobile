@@ -1,4 +1,5 @@
 #include "midi_synth.h"
+#include "media.h"
 #define TSF_IMPLEMENTATION
 #include "../third_party/tinysoundfont/tsf.h"
 #include <algorithm>
@@ -12,11 +13,16 @@ uint16_t u16(const uint8_t* p) { return p[0] | unsigned(p[1]) << 8; }
 uint32_t u32(const uint8_t* p) { return u16(p) | uint32_t(u16(p + 2)) << 16; }
 // The upstream loader expects valid SF2 table indices. Check them before parsing.
 bool readFont(const std::string& path, std::vector<uint8_t>& data, size_t& samples) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    auto size = file.tellg();
-    if (size < 12 || size > 64 * 1024 * 1024) return false;
-    data.resize(size_t(size)); file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(data.data()), size)) return false;
+    if(path=="asset:midi/TimGM6mb.sf2") {
+        data.resize(5969788);
+        if(!readAsset("midi/TimGM6mb.sf2",data.data(),data.size())) return false;
+    } else {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        auto size = file.tellg();
+        if (size < 12 || size > 64 * 1024 * 1024) return false;
+        data.resize(size_t(size)); file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(data.data()), size)) return false;
+    }
     if (memcmp(data.data(), "RIFF", 4) || memcmp(data.data()+8, "sfbk", 4) || u32(data.data()+4) != data.size()-8) return false;
     std::map<std::string,std::pair<const uint8_t*,size_t>> tables;
     samples = 0;

@@ -48,23 +48,17 @@ final class DosLibrary {
     }
     List<Template> templates() throws IOException {
         installBuiltin();
-        File freedos = new File(templates, FREEDOS_TEMPLATE);
-        if (!freedos.isFile()) {
-            File source = new BootEnvironment(context, games).asset("boot/freedos-v2.hdi", "freedos-v2.hdi");
-            Native.hdiInfo(source.getAbsolutePath());
-            AtomicFile storage = new AtomicFile(freedos); FileOutputStream output = storage.startWrite();
-            try (InputStream input = new FileInputStream(source)) {
-                Library.copy(input, output, 256L * 1024 * 1024); storage.finishWrite(output);
-            } catch (IOException error) { storage.failWrite(output); throw error; }
-        }
+        File freedos = new BootEnvironment(context,games).asset("boot/freedos-v2.hdi",FREEDOS_TEMPLATE);
         List<Template> result = new ArrayList<>();
+        result.add(new Template(freedos,"FreeDOS(98)",Native.hdiInfo(freedos.getAbsolutePath()),
+                new String(Native.dosAutoexec(freedos.getAbsolutePath()),OEM).replace("\u001a",""),true));
         File[] files = templates.listFiles(file -> file.isFile() && file.getName().endsWith(".hdi"));
         if (files == null) return result;
         for (File file : files) {
             if (file.getName().equals("builtin-freedos-v1.hdi")) continue;
-            boolean isFreeDos = file.getName().equals(FREEDOS_TEMPLATE);
-            boolean builtin = isFreeDos || file.getName().equals("builtin-dos-v1.hdi");
-            String name = isFreeDos ? "FreeDOS(98)" : builtin ? "内置 DOS 系统" : file.getName();
+            if (file.getName().equals(FREEDOS_TEMPLATE)) continue;
+            boolean builtin = file.getName().equals("builtin-dos-v1.hdi");
+            String name = builtin ? "内置 DOS 系统" : file.getName();
             File label = new File(file + ".label");
             if (label.isFile() && label.length() < 1024) try (InputStream in = new FileInputStream(label); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 Library.copy(in, out, 1024); name = new String(out.toByteArray(), StandardCharsets.UTF_8);
@@ -81,13 +75,11 @@ final class DosLibrary {
         if (bundled == null || !Arrays.asList(bundled).contains("default.hdi")) return;
         File target = new File(templates, "builtin-dos-v1.hdi");
         if (target.isFile()) return;
-        File temporary = File.createTempFile("builtin-dos-", ".pending", templates);
+        File temporary = new File(templates,UUID.randomUUID()+".pending");
         try {
             // AAPT expands a .gz asset and removes its suffix when packaging it.
-            try (InputStream input = context.getAssets().open("dos/default.hdi");
-                 FileOutputStream output = new FileOutputStream(temporary)) {
-                if (Library.copy(input, output, 256L * 1024 * 1024) == 0) throw new IOException("内置 DOS 系统为空");
-                output.getFD().sync();
+            try (InputStream input = context.getAssets().open("dos/default.hdi")) {
+                Native.pack(input,temporary.getAbsolutePath(),256L<<20,MediaInput.NORMAL,false);
             }
             Native.hdiInfo(temporary.getAbsolutePath());
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
@@ -99,9 +91,9 @@ final class DosLibrary {
         if (!name.toLowerCase(Locale.ROOT).endsWith(".hdi")) throw new IOException("请选择 PC-98 DOS 的 HDI 模板");
         File output = new File(templates, UUID.randomUUID() + ".hdi"), temporary = new File(output + ".pending");
         try {
-            try (InputStream in = context.getContentResolver().openInputStream(uri); FileOutputStream out = new FileOutputStream(temporary)) {
-                if (in == null || Library.copy(in, out, 4L * 1024 * 1024 * 1024) == 0) throw new IOException("DOS 模板为空");
-                out.getFD().sync();
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("DOS 模板为空");
+                MediaInput.create(in,temporary,MediaInput.level(context),false);
             }
             String info = Native.hdiInfo(temporary.getAbsolutePath());
             String startup = new String(Native.dosAutoexec(temporary.getAbsolutePath()), OEM).replace("\u001a", "");
@@ -265,6 +257,7 @@ final class DosLibrary {
         }
         try {
             Native.buildDosDisk(template.file.getAbsolutePath(), temporary.getAbsolutePath(), hosts.toArray(new String[0]), names.toArray(new byte[0][]), startup.getBytes(OEM), autoexec.getBytes(OEM), false, false);
+            MediaInput.convert(temporary,MediaInput.level(context));
             android.system.Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             for (File file : draft.entries) if (file.isFile() && (FontResources.name(file.getName()) || FontResources.bitmap(file))) {
                 String name = file.getName().toLowerCase(Locale.ROOT);

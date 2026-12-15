@@ -9,8 +9,6 @@ import java.util.*;
 
 final class SoundFonts {
     private static final String BUNDLED_FILE = "timgm6mb-1.3.sf2";
-    private static final String BUNDLED_ASSET = "midi/TimGM6mb.sf2";
-    private static final long BUNDLED_BYTES = 5969788;
     private final Context context;
     private final File root;
     SoundFonts(Context context) { this.context=context; root=new File(context.getFilesDir(),"midi"); root.mkdirs(); }
@@ -22,19 +20,9 @@ final class SoundFonts {
         return new File(root,BUNDLED_FILE);
     }
     boolean bundled(File file) {return new File(root,BUNDLED_FILE).equals(file);}
-    File prepareSelected() throws IOException {
+    String selectedPath() {
         File file=selected();
-        if(!bundled(file) || (file.isFile() && file.length()==BUNDLED_BYTES))return file;
-        File pending=File.createTempFile("timgm-", ".pending",root);
-        try{
-            try(InputStream in=context.getAssets().open(BUNDLED_ASSET);FileOutputStream out=new FileOutputStream(pending)){
-                if(Library.copy(in,out,BUNDLED_BYTES)!=BUNDLED_BYTES)throw new IOException("内置 MIDI 音色库不完整");
-                out.getFD().sync();
-            }
-            android.system.Os.rename(pending.getPath(),file.getPath());
-            return file;
-        }catch(android.system.ErrnoException e){throw new IOException("无法准备内置 MIDI 音色库",e);}
-        finally{pending.delete();}
+        return bundled(file) ? "asset:midi/TimGM6mb.sf2" : file.getAbsolutePath();
     }
     List<File> list() {
         File[] files=root.listFiles(file -> file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.sf2"));

@@ -2,7 +2,7 @@ package org.necmobile;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
+import java.io.DataInputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -11,12 +11,13 @@ import java.util.List;
 final class D88 {
     static List<String> titles(File file) throws IOException {
         List<String> titles = new ArrayList<>();
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+        try (MediaInput input = new MediaInput(file)) {
+            DataInputStream data=new DataInputStream(input);
             long end = input.length(), offset = 0;
             byte[] header = new byte[32];
             while (offset < end) {
                 if (titles.size() == 64 || end - offset < header.length) throw invalid(file);
-                input.seek(offset); input.readFully(header);
+                input.seek(offset); data.readFully(header);
                 if (offset == 0 && new String(header, 0, 16, StandardCharsets.US_ASCII).equals("M88 RawDiskImage")) {
                     titles.add("Raw Disk"); return titles;
                 }

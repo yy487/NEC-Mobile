@@ -49,7 +49,7 @@ final class InstallerWorkflow {
         }
         File media=new File(library.directory(game),"media");
         if(!media.isDirectory() && !media.mkdirs())throw new IOException("无法创建安装目录");
-        if(media.getUsableSpace()<template.length()*(run?2L:1L))throw new IOException("安装硬盘的暂存空间不足");
+        if(media.getUsableSpace()<MediaInput.size(template)*(run?2L:1L))throw new IOException("安装硬盘的暂存空间不足");
         String id=UUID.randomUUID().toString();
         File temp=new File(media,id+".pending.hdi"),target=new File(media,id+".hdi");
         String path=command.replace('/','\\');
@@ -74,6 +74,7 @@ final class InstallerWorkflow {
             }
             if(!verified || !AUTOEXEC.equals(result.optString("autoexec")) || !"ready".equals(result.optString("boot")))
                 throw new IOException("启动脚本校验失败，保留原盘");
+            MediaInput.convert(temp,MediaInput.level(library.legacy.context));
             Files.move(temp.toPath(),target.toPath());
         }finally{temp.delete();}
         String name=target.getName(), role=run?"游戏硬盘":"安装目标硬盘";

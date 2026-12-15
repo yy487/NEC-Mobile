@@ -35,7 +35,7 @@ final class HdiBuildPlan {
         MessageDigest sha=MessageDigest.getInstance("SHA-256");
         byte[] buffer=new byte[65536];
         for(Library.Disk disk:sources){
-            try(InputStream input=new FileInputStream(disk.file)){
+            try(InputStream input=new MediaInput(disk.file)){
                 int count;
                 while((count=input.read(buffer))!=-1)sha.update(buffer,0,count);
             }
@@ -46,7 +46,7 @@ final class HdiBuildPlan {
     }
     void checkSpace(File directory,Collection<Library.Disk> sources,long templateSize) throws IOException {
         long needed=templateSize+(auxiliary ? 1253376 : 0);
-        if(!extendOnly)for(Library.Disk source:sources)needed+=source.file.length();
+        if(!extendOnly)for(Library.Disk source:sources)needed+=MediaInput.size(source.file);
         if(directory.getUsableSpace()<needed)throw new IOException("存储空间不足，请为暂存文件和游戏硬盘腾出空间");
     }
 }

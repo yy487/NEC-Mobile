@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include "media.h"
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -177,7 +178,7 @@ struct HdiDisk {
     }
     explicit HdiDisk(const std::string& path, bool write, bool allowFloppy = false, int requested = -1) {
         readOnly=!write;
-        file = fopen(path.c_str(), write ? "r+b" : "rb");
+        file = write ? fopen(path.c_str(), "r+b") : mediaStream(path.c_str());
         require(file != nullptr, "Cannot open DOS disk image");
         try {
             fseeko(file, 0, SEEK_END);
@@ -341,19 +342,17 @@ void copyDisk(const std::string& sourcePath, const std::string& target, bool& cr
     int output = ::open(target.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
     require(output >= 0, "Output disk already exists or cannot be created");
     created = true;
-    FILE* copy = fdopen(output, "wb");
-    if (!copy) { ::close(output); throw std::runtime_error("Cannot open copied DOS image"); }
-    std::ifstream source(sourcePath, std::ios::binary);
-    if (!source) { fclose(copy); throw std::runtime_error("Cannot read DOS template"); }
-    std::array<char,65536> chunk{};
-    bool copied = true;
-    while (source) {
-        source.read(chunk.data(), chunk.size()); auto count = source.gcount();
-        if (count && fwrite(chunk.data(), 1, size_t(count), copy) != size_t(count)) { copied = false; break; }
+    auto source=mediaOpen(sourcePath.c_str(),O_RDONLY);
+    try {
+        require(source!=nullptr,"Cannot read DOS template");
+        packMedia([&](void* data,int n){ return int(mediaRead(source,data,n)); },output,mediaLimit,0,false);
+    } catch(...) {
+        if(source) mediaClose(source);
+        close(output);
+        throw;
     }
-    if (source.bad()) copied = false;
-    if (fclose(copy)) copied = false;
-    require(copied, "Copying DOS template failed");
+    mediaClose(source);
+    require(close(output)==0,"Copying DOS template failed");
 }
 }
 
@@ -385,6 +384,7 @@ extern "C" DRESULT disk_read(BYTE drive, BYTE* buffer, LBA_t sector, UINT count)
 }
 extern "C" DRESULT disk_write(BYTE drive, const BYTE* buffer, LBA_t sector, UINT count) {
     if (drive || !currentDisk || !count || uint64_t(sector) + count > currentDisk->bytes / currentDisk->sectorSize) return RES_PARERR;
+    if (currentDisk->readOnly) return RES_WRPRT;
     auto& disk = *currentDisk;
     if (sector == 0) {
         std::vector<uint8_t> data(buffer, buffer + size_t(count) * disk.sectorSize);
@@ -396,7 +396,7 @@ extern "C" DRESULT disk_write(BYTE drive, const BYTE* buffer, LBA_t sector, UINT
 extern "C" DRESULT disk_ioctl(BYTE drive, BYTE command, void* buffer) {
     if (drive || !currentDisk) return RES_NOTRDY;
     switch (command) {
-    case CTRL_SYNC: return fflush(currentDisk->file) == 0 && fsync(fileno(currentDisk->file)) == 0 ? RES_OK : RES_ERROR;
+    case CTRL_SYNC: return currentDisk->readOnly || (fflush(currentDisk->file)==0 && fsync(fileno(currentDisk->file))==0) ? RES_OK : RES_ERROR;
     case GET_SECTOR_COUNT: *static_cast<LBA_t*>(buffer) = LBA_t(currentDisk->bytes / currentDisk->sectorSize); return RES_OK;
     case GET_SECTOR_SIZE: *static_cast<WORD*>(buffer) = WORD(currentDisk->sectorSize); return RES_OK;
     case GET_BLOCK_SIZE: *static_cast<DWORD*>(buffer) = 1; return RES_OK;
@@ -826,7 +826,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_buildDosDisk(JNIEnv*
         for(const auto& file:files) verifyCopy(file);
         if (!rootLayout) require(readFile("0:/NECMOB/START.BAT")==startBytes &&
                 readFile("0:/AUTOEXEC.BAT")==autoBytes,"DOS startup verification failed");
-        require(!fsync(fileno(check.disk.file)),"Cannot sync verified disk");
+        // The writable handle was synced before reopening the logical image.
     } catch (const std::exception& error) {
         if (created) unlink(target.c_str());
         throwJava(env, error);

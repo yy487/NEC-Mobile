@@ -64,20 +64,6 @@ final class Library {
         }
         return result;
     }
-    private void save(List<Disk> entries) throws Exception {
-        JSONArray array = new JSONArray();
-        for (Disk disk : entries) {
-            JSONObject item = new JSONObject();
-            item.put("name", disk.name); item.put("file", disk.file.getName());
-            array.put(item);
-        }
-        AtomicFile storage = new AtomicFile(index());
-        FileOutputStream output = storage.startWrite();
-        try {
-            output.write(array.toString(2).getBytes(StandardCharsets.UTF_8));
-            storage.finishWrite(output);
-        } catch (Exception error) { storage.failWrite(output); throw error; }
-    }
     private static String extension(String name) {
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
@@ -111,28 +97,6 @@ final class Library {
     }
     static void drain(InputStream input) throws IOException {
         byte[] buffer = new byte[65536]; while (input.read(buffer) >= 0) { }
-    }
-    Disk importDisk(Uri uri) throws Exception {
-        String label = name(uri);
-        String ext;
-        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
-            if (raw == null) throw new IOException("无法读取磁盘");
-            ext = DiskFormats.extension(platform, label, DiskFormats.prefix(new BufferedInputStream(raw)));
-        }
-        if (ext.isEmpty()) throw new IOException("当前平台不接收此文件。游戏 ZIP 请先解压，再导入磁盘镜像。");
-        File file = new File(disks, UUID.randomUUID() + "." + ext);
-        AtomicFile storage = new AtomicFile(file);
-        FileOutputStream output = storage.startWrite();
-        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null || copy(input, output, 4L * 1024 * 1024 * 1024) == 0) throw new IOException("磁盘文件为空");
-            storage.finishWrite(output);
-        } catch (Exception error) { storage.failWrite(output); throw error; }
-        List<Disk> entries = list();
-        Disk disk = new Disk(label, file);
-        entries.add(disk);
-        try { save(entries); }
-        catch (Exception error) { file.delete(); throw error; }
-        return disk;
     }
     private boolean romName(String name) {
         return name.matches("[a-z0-9][a-z0-9_.-]{0,95}") && Arrays.asList("rom", "fnt", "bmp", "wav", "bin").contains(extension(name));
@@ -191,12 +155,8 @@ final class Library {
             throw new IOException("ZIP 中没有可导入的 ROM 或字库");
         }
     }
-    int romCount() {
-        File[] files = roms.listFiles(file -> file.isFile() && romName(file.getName()));
-        return files == null ? 0 : files.length;
-    }
     void export(Disk disk, Uri uri) throws Exception {
-        try (InputStream input = new FileInputStream(disk.file);
+        try (InputStream input = new MediaInput(disk.file);
              OutputStream output = context.getContentResolver().openOutputStream(uri, "w")) {
             if (output == null) throw new IOException("无法写入导出位置");
             copy(input, output, 4L * 1024 * 1024 * 1024);

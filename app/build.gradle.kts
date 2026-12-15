@@ -25,6 +25,7 @@ val buildNative by tasks.registering(Exec::class) {
     inputs.dir(rootProject.file("third_party/np2kai-source"))
     inputs.dir(rootProject.file("third_party/tinysoundfont"))
     inputs.dir(rootProject.file("third_party/fatfs"))
+    inputs.dir(rootProject.file("third_party/zstd"))
     inputs.dir(rootProject.file("scripts"))
     outputs.dir(nativeOutput)
 }
@@ -61,7 +62,9 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("existing")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         getByName("debug") { signingConfig = signingConfigs.getByName("existing") }
     }
@@ -73,7 +76,7 @@ android {
     providers.gradleProperty("nec.biosAssets").orNull?.let {
         sourceSets.getByName("main").assets.srcDir(rootProject.file(it))
     }
-    packaging { jniLibs.useLegacyPackaging = true }
+    packaging { jniLibs.useLegacyPackaging = false }
 }
 
 tasks.named("preBuild") { dependsOn(buildNative, prepareReleaseNotes) }

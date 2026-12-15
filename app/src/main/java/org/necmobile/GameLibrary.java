@@ -21,7 +21,6 @@ final class GameLibrary {
     final Library legacy;
     private final Context context;
     private final int platform;
-    private static final long DISK_LIMIT = 4L * 1024 * 1024 * 1024;
     static final class Game {
         String id = UUID.randomUUID().toString(), name, source = "", first = "", second = "";
         long played, playTimeMillis, sessionPlayMillis;
@@ -325,8 +324,9 @@ final class GameLibrary {
             folder.mkdirs(); target = new File(folder, normalized);
         } else return 0;
         long count;
-        try (FileOutputStream out = new FileOutputStream(target)) {
-            count = Library.copy(input, out, diskImage ? DISK_LIMIT : 16 * 1024 * 1024);
+        if(diskImage) count=MediaInput.create(input,target,MediaInput.level(context),false);
+        else try (FileOutputStream out = new FileOutputStream(target)) {
+            count = Library.copy(input, out, 16 * 1024 * 1024);
             if (count == 0) throw new IOException("游戏文件为空：" + name);
             out.getFD().sync();
         }
@@ -352,7 +352,7 @@ final class GameLibrary {
     }
     private static String digest(File file)throws Exception{
         java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
-        try(InputStream input=new FileInputStream(file)){
+        try(InputStream input=new MediaInput(file)){
             byte[] buf=new byte[65536];int n;
             while((n=input.read(buf))!=-1)sha.update(buf,0,n);
         }
@@ -593,8 +593,7 @@ final class GameLibrary {
         }
         if (!game.firmwareRevision.isEmpty()) configuration += "firmware_revision=" + game.firmwareRevision + "\n";
         if (configuration.contains("midi_enabled=ON\n")) {
-            File soundfont=GameBackup.soundFont(context,directory(game));
-            configuration+="midi_soundfont="+soundfont.getAbsolutePath()+"\n";
+            configuration+="midi_soundfont="+GameBackup.soundFont(context,directory(game))+"\n";
         }
         FileOutputStream output=settings.startWrite();
         try { output.write(configuration.getBytes(StandardCharsets.UTF_8)); settings.finishWrite(output); }

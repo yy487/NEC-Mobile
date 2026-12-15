@@ -1,6 +1,7 @@
 #include "../core_api.h"
 #include "../machine_config.h"
 #include "libretro.h"
+#include "media_vfs.h"
 #include <dlfcn.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -77,6 +78,8 @@ static void definitions(const retro_core_option_v2_definition* list) {
 }
 static bool environment(unsigned command, void* data) {
     switch (command) {
+    case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:
+        return provideVfs(static_cast<retro_vfs_interface_info*>(data));
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
         *static_cast<const char**>(data) = systemDirectory.c_str(); return true;

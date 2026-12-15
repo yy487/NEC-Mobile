@@ -34,9 +34,9 @@ final class GameBackup {
         library=new GameLibrary(context,platform);
     }
 
-    static File soundFont(Context context,File directory) throws IOException {
+    static String soundFont(Context context,File directory) {
         File custom=new File(directory,FONT);
-        return custom.isFile() ? custom : new SoundFonts(context).prepareSelected();
+        return custom.isFile() ? custom.getAbsolutePath() : new SoundFonts(context).selectedPath();
     }
 
     private static void check(boolean condition,String reason) throws IOException {
@@ -127,7 +127,8 @@ final class GameBackup {
         Files.deleteIfExists(path.toPath());
     }
     private static void add(Map<String,File> files,String name,File file) throws IOException {
-        check(file.isFile() && !Files.isSymbolicLink(file.toPath()) && file.length()<=limit(name),"无法备份文件 · "+name);
+        check(file.isFile() && !Files.isSymbolicLink(file.toPath()) &&
+                (name.startsWith("media/")?MediaInput.size(file):file.length())<=limit(name),"无法备份文件 · "+name);
         check(files.size()<MAX_FILES && files.put(name,file)==null,"文件过多或重名 · "+name);
     }
     private void collect(Map<String,File> files,File dir,String path) throws IOException {
@@ -221,12 +222,13 @@ final class GameBackup {
             for(Map.Entry<String,File> item:files.entrySet()){
                 String name=item.getKey();
                 File source=item.getValue();
-                long size=source.length(), time=source.lastModified();
+                boolean disk=name.startsWith("media/");
+                long size=disk?MediaInput.size(source):source.length(), time=source.lastModified();
                 check(size<=MAX_TOTAL-total,"单款游戏备份超过 16 GiB");
                 total+=size;
                 MessageDigest hash=MessageDigest.getInstance("SHA-256");
                 zip.putNextEntry(new ZipEntry(name));
-                try(InputStream input=new java.security.DigestInputStream(new FileInputStream(source),hash)){
+                try(InputStream input=new java.security.DigestInputStream(disk?new MediaInput(source):new FileInputStream(source),hash)){
                     check(Library.copy(input,zip,size)==size && time==source.lastModified(),"备份时文件已改变，请重试");
                 }
                 zip.closeEntry();
@@ -372,6 +374,7 @@ final class GameBackup {
                     image.isFile() && image.length()>0,"备份磁盘丢失或冲突 · "+leaf);
             if(platform==88)item.put("titles",new JSONArray(D88.titles(image)));
             else item.remove("titles");
+            MediaInput.convert(image,MediaInput.level(context));
             media.put(SnapshotRelocator.canonical(base+"/"+path),leaf);
             item.put("path","games/"+id+"/media/"+leaf);
         }

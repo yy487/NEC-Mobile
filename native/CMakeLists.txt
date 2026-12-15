@@ -1,11 +1,17 @@
 cmake_minimum_required(VERSION 3.22)
 project(nec_mobile LANGUAGES C CXX)
+add_compile_options(-flto=thin -ffunction-sections -fdata-sections -fvisibility=hidden)
+add_link_options(-flto=thin -Wl,--gc-sections -Wl,--icf=safe)
 add_subdirectory(pc88)
 add_library(pc98 SHARED pc98/adapter.cpp)
 target_compile_features(pc98 PRIVATE cxx_std_17)
 target_link_libraries(pc98 PRIVATE dl log)
 set_target_properties(pc98 PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
-add_library(nec_host SHARED host.cpp host_output.cpp memory_editor.cpp midi_synth.cpp dos_disk.cpp ../third_party/fatfs/ff.c)
+add_library(nec_host SHARED host.cpp host_output.cpp memory_editor.cpp midi_synth.cpp dos_disk.cpp
+    media.cpp media_android.cpp ../third_party/zstd/zstd.c ../third_party/fatfs/ff.c)
+set_source_files_properties(../third_party/zstd/zstd.c PROPERTIES COMPILE_OPTIONS "-Os")
+target_link_libraries(pc88 PRIVATE nec_host)
+target_link_libraries(pc98 PRIVATE nec_host)
 target_include_directories(nec_host PRIVATE ../third_party/fatfs)
 target_compile_features(nec_host PRIVATE cxx_std_17)
 # FatFs short-name parsing compares the next CP932 byte with ASCII space.

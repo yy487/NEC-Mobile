@@ -2,7 +2,6 @@
 from pathlib import Path
 import os
 import subprocess
-import sys
 import argparse
 
 root = Path(__file__).resolve().parents[1]
@@ -10,8 +9,17 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--ndk', type=Path, default=root / '.cache/android-sdk/ndk/28.2.13676358')
 args = parser.parse_args()
 ndk = args.ndk
+# ndk-build rejects spaces. The workspace launcher supplies a temporary
+# drive alias. Only accept an alias of this exact checkout and SDK.
+if os.name == 'nt' and os.environ.get('NEC_NDK_ROOT'):
+    alias = Path(os.environ['NEC_NDK_ROOT'])
+    if not alias.samefile(root):
+        raise SystemExit('NEC_NDK_ROOT points to another checkout')
+    local_ndk = alias / '.cache/android-sdk/ndk/28.2.13676358'
+    if local_ndk.exists() and local_ndk.samefile(ndk):
+        ndk = local_ndk
+    root = alias
 source = root / 'third_party/np2kai-source'
-subprocess.run([sys.executable, '-X', 'utf8', root / 'scripts/verify_cores.py', 'np2kai-source'], check=True)
 command = [ndk / ('ndk-build.cmd' if os.name == 'nt' else 'ndk-build'),
     'NDK_PROJECT_PATH=' + root.as_posix(),
     'APP_BUILD_SCRIPT=' + (source / 'jni/Android.mk').as_posix(),

@@ -540,13 +540,13 @@ public final class MainActivity extends ComponentActivity {
             if(game!=null) ui.openManagement(game);
         },false);
     }
-    void applyStorage(List<AppStorage.Entry> entries, boolean compress) {
+    void applyStorage(List<AppStorage.Entry> entries, AppStorage.Mode mode) {
         if(busy || entries.isEmpty())return;
         busy=true;storageFeed.beginEdit();
-        setProgress(compress?"正在压缩所选存档…":"正在清理所选项目…");
+        setProgress(mode==AppStorage.Mode.PACK?"正在压缩整理…":mode==AppStorage.Mode.RESTORE?"正在还原普通镜像…":"正在清理所选项目…");
         io.execute(()->{
             String result;
-            try { result=AppStorage.apply(this,entries,compress); }
+            try { result=AppStorage.apply(this,entries,mode); }
             catch(Exception failure){result="操作未完成："+failure.getLocalizedMessage();}
             final String message=result;
             try{

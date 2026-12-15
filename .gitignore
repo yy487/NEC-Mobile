@@ -2,6 +2,7 @@
 .gradle/
 .kotlin/
 work/
+/temp/
 local.properties
 **/build/
 /release/

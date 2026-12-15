@@ -11,11 +11,14 @@ final class AppStorage {
     static final String DISKS="游戏磁盘", STATES="即时存档", RESOURCES="字库、音源与系统模板",
             REMAINS="可清理残留", CACHE="缓存", OTHER="其他数据";
     enum Action { VIEW, RESIDUE, CACHE_FILE, DISK, SLOT, FONT, SOUNDFONT, TEMPLATE }
+    enum Mode { PACK, RESTORE, DELETE }
 
     static final class Entry {
         final File file;
         final String category, owner, ownerId, name, reason;
         final long bytes, modified;
+        final long logical;
+        final boolean packed;
         final Action action;
         final int platform, slot;
         final String gameId;
@@ -23,9 +26,22 @@ final class AppStorage {
             this.file=file; this.category=category; this.owner=owner.name; this.ownerId=owner.key;
             this.platform=owner.platform; this.gameId=owner.gameId; this.name=name; this.bytes=bytes;
             this.modified=file.lastModified(); this.action=action; this.reason=reason; this.slot=slot;
+            boolean compressed=false;
+            long length=bytes;
+            if(action==Action.DISK && bytes>0) try {
+                compressed=MediaInput.packed(file);
+                length=compressed?Native.mediaSize(file.getAbsolutePath()):file.length();
+            } catch(IOException unavailable){length=-1;}
+            packed=compressed;
+            logical=length;
         }
         String key() { return ownerId+"|"+action+"|"+slot+"|"+file.getPath(); }
         boolean selectable() { return action!=Action.VIEW && reason.isEmpty(); }
+        boolean supports(Mode mode) {
+            if(mode==Mode.DELETE) return selectable();
+            if(action==Action.SLOT) return mode==Mode.PACK && selectable();
+            return action==Action.DISK && logical>0 && (mode==Mode.PACK || packed);
+        }
     }
     private static final class Owner {
         final int platform;
@@ -80,6 +96,11 @@ final class AppStorage {
         GameLibrary library=new GameLibrary(context,platform);
         Owner shared=new Owner(platform,"","PC-"+platform+" · 公共资源");
         owners.put(library.legacy.root,shared);
+        if(platform==98) {
+            temporary.add(new File(library.legacy.root,"dos-templates/builtin-freedos-v2.hdi"));
+            temporary.add(new File(library.legacy.root,"dos-resources/v1/freedos-v2.hdi"));
+        }
+        if(platform==88) temporary.add(new File(context.getFilesDir(),"midi/timgm6mb-1.3.sf2"));
         Set<String> ids=new HashSet<>();
         for (GameLibrary.Game game : library.list()) {
             ids.add(game.id);
@@ -113,7 +134,7 @@ final class AppStorage {
                 if(name.equals(game.hardDisk)) reason+=" · 默认硬盘";
                 if(name.equals(game.startupSource)) reason+=" · 启动来源";
                 if(!healthy) reason+=" · 存档引用无法核实";
-                Entry diskRow=new Entry(file,DISKS,owner,disk.name,file.length(),Action.DISK,
+                Entry diskRow=new Entry(file,DISKS,owner,disk.name,MediaInput.allocated(file),Action.DISK,
                         reason.startsWith(" · ")?reason.substring(3):reason,-1);
                 diskEntries.computeIfAbsent(file,k->new ArrayList<>()).add(diskRow);
                 known.putIfAbsent(file,diskRow);
@@ -122,7 +143,7 @@ final class AppStorage {
             for(File file:children(stateDir)) if(healthy && uuid(file.getName()) && !retained.contains(file.getName())) temporary.add(file);
             temporary.addAll(slots.temporaryFiles()); temporary.add(new File(stateDir,"recovery"));
             for(File file:children(dir)) if(file.isDirectory() && file.getName().matches("dos-install-[0-9a-f-]{36}")) temporary.add(file);
-            for(File file:children(new File(dir,"media"))) if(file.getName().matches("[0-9a-f-]{36}\\.pending\\.(hdi|fdi)|[0-9a-f-]{36}\\.hdi\\.startup\\.pending")) temporary.add(file);
+            for(File file:children(new File(dir,"media"))) if(file.getName().matches("[0-9a-f-]{36}\\.pending\\.(hdi|fdi|necz)|[0-9a-f-]{36}\\.hdi\\.startup\\.pending")) temporary.add(file);
             if(game.kind.equals("dos-directory") && game.disk("dos-game.hdi")!=null && game.disk("dos-game.hdi").file.isFile()) {
                 temporary.add(new File(dir,"dos-source")); temporary.add(new File(dir,"import.zip"));
             }
@@ -212,29 +233,35 @@ final class AppStorage {
         if(directories!=null) directories.accept(file);
         long total=0; for(File child:children(file)) total+=bytes(child,directories); return total;
     }
-    static String apply(Context context,List<Entry> selected,boolean compress) throws Exception {
+    static String apply(Context context,List<Entry> selected,Mode mode) throws Exception {
         requireStopped(context);
         Map<String,Entry> eligible=new HashMap<>();
-        for(Entry row:inspect(context).rows) if(row.selectable()) eligible.put(row.key(),row);
-        long freed=0; int finished=0; List<String> errors=new ArrayList<>();
+        for(Entry row:inspect(context).rows) if(row.supports(mode)) eligible.put(row.key(),row);
+        long freed=0; int finished=0, unchanged=0; List<String> errors=new ArrayList<>();
         for(Entry original:selected) {
-            Entry row=eligible.get(original.key());
+            Entry row=eligible.remove(original.key());
             try {
                 if(row==null || row.modified!=original.modified || row.bytes!=original.bytes)
                     throw new IOException("状态已改变");
-                if(compress && row.action!=Action.SLOT) throw new IOException("仅即时档可压缩");
-                long before=bytes(row.file);
+                long before=row.action==Action.DISK?MediaInput.allocated(row.file):bytes(row.file);
                 switch(row.action) {
                     case SLOT:
                         StateSlots slots=new StateSlots(new GameLibrary(context,row.platform).directory(find(context,row)));
-                        freed+=slots.cleanSelected(row.slot,row.file,compress);
+                        freed+=slots.cleanSelected(row.slot,row.file,mode==Mode.PACK);
                         break;
                     case DISK:
+                        if(mode!=Mode.DELETE) {
+                            if(!MediaInput.convert(row.file,mode==Mode.PACK?MediaInput.DEEP:MediaInput.RAW)){
+                                unchanged++; continue;
+                            }
+                            freed+=before-MediaInput.allocated(row.file);
+                            break;
+                        }
                         GameLibrary library=new GameLibrary(context,row.platform);
                         GameLibrary.Game game=library.find(row.gameId);
                         Library.Disk disk=game==null?null:game.disk(row.file.getName());
                         if(disk==null||!disk.file.getCanonicalFile().equals(row.file)||!library.removeDisk(game,disk)) throw new IOException("磁盘未能移除");
-                        freed+=Math.max(0,before-bytes(row.file)); break;
+                        freed+=Math.max(0,before-MediaInput.allocated(row.file)); break;
                     case SOUNDFONT:
                         File title=new File(row.file+".txt");
                         long oldTitle=bytes(title);
@@ -254,7 +281,9 @@ final class AppStorage {
                 finished++;
             } catch(Exception failure) { errors.add(rowName(original)+"："+failure.getMessage()); }
         }
-        return (compress?"已压缩 ":"已处理 ")+finished+" 项，释放 "+Formatter.formatFileSize(context,freed)
+        return (mode==Mode.PACK?"已压缩 ":mode==Mode.RESTORE?"已还原 ":"已处理 ")+finished+" 项，"+
+                (freed<0?"增加 ":"释放 ")+Formatter.formatFileSize(context,Math.abs(freed))
+                +(unchanged==0?"":"。保留较小原件 "+unchanged+" 项")
                 +(errors.isEmpty()?"":"。跳过 "+errors.size()+" 项 · "+String.join("；",errors));
     }
     private static String rowName(Entry row) { return row.name.split("\n",2)[0]; }

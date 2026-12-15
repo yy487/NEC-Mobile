@@ -8,6 +8,8 @@
 
 当前正式版为 **v1.3**（versionCode 32），适用于 **Android 8.0 及以上、ARM64** 设备。
 
+当前源码为 **v1.4**（versionCode 33），下方下载链接仍指向已发布的 v1.3。
+
 - [下载 Android 安装包（内置 BIOS）](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
 - [下载源码包](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [最新发布](https://github.com/yy487/NEC-Mobile/releases/latest) · [更新记录](CHANGELOG.md)
 
@@ -69,6 +71,14 @@ PC-98 内核基于 NP2kai。NEC Mobile 将其与 M88 整合，并围绕 Android 
 | PC-98 硬盘 | HDI、NHD、HDD、THD，通过启动盘配置加载 |
 
 **游戏管理** 提供名称、收藏、分类、机器与音源设置、磁盘导出和移除操作。封面可使用名为 `cover`、`folder`、`front` 或 `title` 的 PNG、JPEG、WebP 图片，也可通过 **菜单 → 截图 / 相册 / 画面 → 将当前画面设为封面** 截取。
+
+## v1.4 压缩存储
+
+在 **管理 → 存储清理** 选择新游戏磁盘的存储方式。标准使用 Zstd 9，高压使用 Zstd 19，关闭则保留普通镜像。新建 DOS 硬盘先使用独立的稀疏工作盘，完成后再压缩。导入时的外部原件不变。
+
+在 **游戏磁盘** 里选择游戏或批量选择，退出模拟后执行 **压缩整理** 可深度压缩旧盘并合并增量，结果未变小时保留原文件。**还原镜像** 恢复为普通可写磁盘，操作期间需要额外空间。**清理** 才会删除磁盘。页面按文件系统分配的磁盘块统计游戏盘，原盘容量按模拟器可见长度统计。
+
+内部使用 NECZ v1，保留既有路径和盘位。64 KiB 独立数据块按需读取，全零块省略。生成的 HDI 可引用随包的 FreeDOS v2 相同块，维护时须保留该版本的原始模板。运行时按 4 KiB 记录修改，写入频繁的游戏可定期压缩整理。读档和倒带不会撤销磁盘写入。**向外复制请使用导出磁盘或游戏备份**，两者均读取包含增量的完整原格式字节。旧版应用无法直接读取私有目录里的 NECZ 文件。
 
 ## v1.3 的磁盘识别
 
