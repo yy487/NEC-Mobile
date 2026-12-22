@@ -10,6 +10,8 @@ GitHub Actions 的 **iOS build** 工作流使用 macOS 和 Xcode。手动运行�
 
 修复单项时，提交消息保留 [ios-ci]，再加 [ios-only:ipad,folders] 等范围标记，复用同一次编译的模拟器产物。可选 ipad、folders、multi、nfd、session、core。phone 会在同一台 iPhone 上验收 folders 和 session。仅改验收脚本时可同时加 [ios-sim] 跳过真机打包。
 
+当 GitHub 无法分配 Apple Silicon 机器时，可加 [ios-intel] 将模拟器编译和验收一起切换到 macOS 15 Intel 队列。真机编译仍使用 ARM64。
+
 设备安装包位于该次运行的 **Artifacts → NEC-Mobile-iOS-device**；选择构建模拟器时，还会提供 **NEC-Mobile-iOS**。
 
 - `NEC-Mobile-iOS-unsigned.ipa` 用于设备持有人进行个人签名后安装。
