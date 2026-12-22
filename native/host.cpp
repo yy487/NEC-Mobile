@@ -541,15 +541,15 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 wake.wait_until(lock, next, [] { return stopping.load() || !commands.empty(); });
                 continue;
             }
-            for (size_t i = 0; i < held.size(); ++i) {
-                // Control taps must span the slower polling intervals in old game menus.
-                bool control = i == 13 || i == 32 || (i >= 256 && i <= 265) || (i >= 273 && i <= 276);
-                bool shortTap = shortDirections && (i == 258 || i == 260 || i == 262 || i == 264 || (i >= 273 && i <= 276));
-                bool state = sampleEdge(keyChanges[i], keyHoldFrames[i], held[i], shortTap ? 1 : control ? 8 : 2, control && !shortTap ? 2 : 1);
-                if (state != held[i]) { held[i] = state; core->key(i, state); }
-            }
-            for (size_t i = 0; i < buttonChanges.size(); ++i) {
             input.frame(*core, shortDirections);
+            editor.tick();
+            core->frame();
+            editor.tick();
+            if (core->mouseReads) {
+                unsigned reads = core->mouseReads();
+                if (reads != lastMouseReads) guestMouseActive.store(true);
+                lastMouseReads = reads;
+            }
             now = std::chrono::steady_clock::now();
             if (now - lastFlush > std::chrono::seconds(2)) {
                 if (!core->flush()) message("Disk write failed");
