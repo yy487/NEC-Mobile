@@ -8,7 +8,7 @@ GitHub Actions 的 **iOS build** 工作流使用 macOS 和 Xcode。手动运行�
 
 选择完整构建时，Mac 会启动 iPhone 和 iPad 模拟器，使用系统文件选择器走导入、游玩、存读档和退出流程。iPad 组使用日文文件名的两张 FDI。运行日志与画面在 iOS-playthrough 工件中。推到 ios-port 的提交消息带 [ios-ci] 时，也会触发完整构建。
 
-修复单项时，提交消息保留 [ios-ci]，再加 [ios-only:ipad,folders] 等范围标记，复用同一次编译的模拟器产物。可选 ipad、folders、multi、nfd、session、core。仅改验收脚本时可同时加 [ios-sim] 跳过真机打包。
+修复单项时，提交消息保留 [ios-ci]，再加 [ios-only:ipad,folders] 等范围标记，复用同一次编译的模拟器产物。可选 ipad、folders、multi、nfd、session、core。phone 会在同一台 iPhone 上验收 folders 和 session。仅改验收脚本时可同时加 [ios-sim] 跳过真机打包。
 
 设备安装包位于该次运行的 **Artifacts → NEC-Mobile-iOS-device**；选择构建模拟器时，还会提供 **NEC-Mobile-iOS**。
 
@@ -57,7 +57,7 @@ ROM、字库和 OPNA 节奏 WAV 可全局或按游戏导入。支持任意文件
 
 NECZ v1 内部磁盘按 64 KiB 读取、按 4 KiB 增量写入，文件扩展名和盘位保持不变。保留随包的 FreeDOS v2 HDI 模板供旧盘引用。低版本无法直接读取压缩盘。迁移前在“磁盘”导出普通镜像或在“资料”导出 .necsave。导出包括当前磁盘写入。不要直接替换正在运行的磁盘。
 
-iOS 备份包含磁盘、正式存档、游戏配置、修改表、配套资源和截图。当前单包展开量须小于 4 GiB。还原时检查目录、格式及清单长度，建立独立副本。仅导入可信来源。Android 备份可迁移磁盘和兼容设置，Android 机器即时档保留在原备份中。旧 iOS 存档仍按原盘位读取。
+iOS 备份包含磁盘、正式存档、游戏配置、修改表、配套资源和截图。支持 ZIP64 偏移和长度，单包展开量上限 16 GiB，单盘上限 4 GiB，至多 12,000 个文件。还原时检查目录、格式及清单长度，建立独立副本。仅导入可信来源。Android 备份可迁移磁盘和兼容设置，Android 机器即时档保留在原备份中。旧 iOS 存档仍按原盘位读取。
 
 ### 游玩与 DOS
 

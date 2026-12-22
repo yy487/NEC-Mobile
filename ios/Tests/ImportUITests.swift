@@ -99,9 +99,9 @@ final class ImportUITests: XCTestCase {
         return app
     }
     func testIPadFDI() {
+        let app = launch("PC-98")
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launch("PC-98")
         openPicker(app)
         for name in ["テスト1","テスト2"] {
             let file = findFixture(app, name)

@@ -55,7 +55,8 @@ runtime=max(compatible,key=lambda r:tuple(map(int,r['version'].split('.'))))
 available=json.loads(run('xcrun','simctl','list','devices','available','-j',timeout=180))['devices'].get(runtime['identifier'],[])
 group=os.environ.get('NEC_FLOW_GROUP','all')
 family='iPad' if group=='ipad' else 'iPhone'
-prepared=next((d for d in available if d['name'].startswith(family)),None)
+devices=[d for d in available if d['name'].startswith(family)]
+prepared=next((d for d in devices if d['name'].startswith('iPad mini')),next(iter(devices),None))
 created=prepared is None
 model='iPad-Air-11-inch-M2' if family=='iPad' else 'iPhone-16'
 device=run('xcrun','simctl','create','NEC Mobile CI','com.apple.CoreSimulator.SimDeviceType.'+model,runtime['identifier']) if created else prepared['udid']
@@ -69,7 +70,8 @@ try:
     cases={'imports':['testFolderZIPAndDOSImport','testMultiDiskAndInvalidInput'],
            'nfd':['testSingleNFDAndStorage'],'player':['testManualNameAndSession'],'ipad':['testIPadFDI']}
     single={'folders':['testFolderZIPAndDOSImport'],'multi':['testMultiDiskAndInvalidInput'],
-            'session':['testManualNameAndSession'],'core':[]}
+            'session':['testManualNameAndSession'],'core':[],
+            'phone':['testFolderZIPAndDOSImport','testManualNameAndSession']}
     methods=single.get(group, cases.get(group, sum(cases.values(),[])))
     tests=['-only-testing:NECMobileImportUITests/ImportUITests/'+method for method in methods]
     ui_passed = False
@@ -108,14 +110,14 @@ try:
             try: subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m','--style','compact','--predicate','process == "NECMobile"'],stdout=runtime_log,timeout=45,check=False)
             except subprocess.TimeoutExpired: print('Partial runtime log retained.')
         print((ROOT / 'work/ios-import-ui.log').read_text(encoding='utf-8')[-14000:])
-    print('Files and library UI: ' + ('passed' if ui_passed else 'failed; continuing independent core checks'),flush=True)
+    if methods: print('Files and library UI: ' + ('passed' if ui_passed else 'failed'),flush=True)
+    if group not in ['all','player','core']: raise SystemExit(0 if ui_passed else 1)
     data = Path(run('xcrun', 'simctl', 'get_app_container', device, 'org.necmobile.ios', 'data'))
     startup=data/'Documents/ios-startup-error.txt'
     if startup.is_file():
         details=startup.read_text(encoding='utf8')
         (ROOT/'work/ios-startup-error.txt').write_text(details,encoding='utf8')
         print(details,flush=True)
-    if group not in ['all','player','core']: raise SystemExit(0 if ui_passed else 1)
     (data / 'Documents').mkdir(exist_ok=True)
     fixture = data / 'Documents/ios-import.zip'
     header = bytearray(0x2b0)

@@ -45,7 +45,7 @@ struct PlayerView: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomTrailing) {
                 Color.black.ignoresSafeArea(); MetalSurface(session: session).ignoresSafeArea()
-                if !landscape && !session.keyboardVisible && session.game.options["display_aspect"] != "FILL" &&
+                if !landscape && !session.keyboardVisible && !session.toolsExpanded && session.game.options["display_aspect"] != "FILL" &&
                     geometry.size.height - geometry.size.width * 0.75 > 170 {
                     HStack {
                         if portraitKeys {

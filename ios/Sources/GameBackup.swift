@@ -21,11 +21,11 @@ extension LibraryFiles {
             if sizes[path] != nil { return }
             let meta = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             guard meta.isRegularFile == true, meta.isSymbolicLink != true, source.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/"),
-                  sizes.count < 3900 else { throw NECError(message: "备份含无效文件或项目过多") }
+                  sizes.count < 12000 else { throw NECError(message: "备份含无效文件或项目过多") }
             let destination = payload.appendingPathComponent(path)
             let length = disk ? try DiskStorage.size(source) : byteSize(source)
             total += length
-            guard total < 4 << 30 else { throw NECError(message: "单个 iOS 备份需小于 4 GiB，请单独导出大型磁盘") }
+            guard total <= 16 << 30 else { throw NECError(message: "单个游戏备份不能超过 16 GiB") }
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             if disk { try DiskStorage.copy(source, to: destination, level: 0) }
             else { try fileManager.copyItem(at: source, to: destination) }
@@ -37,18 +37,18 @@ extension LibraryFiles {
         for name in ["cover.png","memory-items.json","backup.sf2"] where fileManager.fileExists(atPath: original.appendingPathComponent(name).path) {
             try include(original.appendingPathComponent(name), name)
         }
-        for folder in ["screenshots","firmware-sources/game"] {
+        for folder in ["screenshots","firmware-sources/game","firmware-sources/manual","firmware-sources/legacy"] {
             let path = original.appendingPathComponent(folder)
             if fileManager.fileExists(atPath: path.path) {
-                for file in try files(path) { try include(file, folder + "/" + file.lastPathComponent) }
+                for file in try files(path,limit:12000) { try include(file, folder + "/" + file.lastPathComponent) }
             }
         }
         if game.platform == 98 {
             let choices = try fonts(game)
             if let font = choices.first(where: { $0.id == game.font }) ?? choices.first, font.id.hasPrefix("global/") {
-                let filename = "backup-" + font.source.lastPathComponent
-                try include(font.source, "firmware-sources/game/" + filename)
-                game.font = "game/" + filename
+                let filename = UUID().uuidString + "." + font.source.pathExtension
+                try include(font.source, "firmware-sources/manual/" + filename)
+                game.font = "manual/" + filename
             }
         }
         if game.options["midi_enabled"] == "ON", let custom = UserDefaults.standard.string(forKey: "soundfont") {
@@ -83,7 +83,7 @@ extension LibraryFiles {
         try DiskStorage.requireStopped()
         let stage = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fileManager.removeItem(at: stage) }
-        try checked(NECBridge.extractZip(archive.path, target: stage.path))
+        try checked(NECBridge.extractBackup(archive.path, target: stage.path))
         let payload = fileManager.fileExists(atPath: stage.appendingPathComponent("manifest.json").path) ? stage : stage.appendingPathComponent("NEC-Backup")
         let manifest = payload.appendingPathComponent("manifest.json")
         guard byteSize(manifest) > 0, byteSize(manifest) <= 4 << 20 else { throw NECError(message: "缺少可读取的备份清单") }
@@ -96,7 +96,7 @@ extension LibraryFiles {
             let backup = try JSONDecoder().decode(BackupManifest.self, from: data)
             guard backup.format == "NEC-IOS-1" else { throw NECError(message: "不支持的备份版本") }
             game = backup.game
-            let contents = try files(payload).filter { $0 != manifest }
+            let contents = try files(payload, limit: 12001).filter { $0 != manifest }
             guard contents.count == backup.sizes.count else { throw NECError(message: "备份文件数量与清单不一致") }
             for file in contents {
                 let name = String(file.path.dropFirst(payload.path.count + 1))
@@ -132,7 +132,7 @@ extension LibraryFiles {
                 game.media[i].titles = try Binary.titles(target, platform: game.platform)
             }
             try validate(game, restoring: true)
-            for name in ["cover.png","screenshots","firmware-sources/game","memory-items.json","backup.sf2"] {
+            for name in ["cover.png","screenshots","firmware-sources/game","firmware-sources/manual","firmware-sources/legacy","memory-items.json","backup.sf2"] {
                 let source = payload.appendingPathComponent(name)
                 if !fileManager.fileExists(atPath: source.path) { continue }
                 if name == "backup.sf2" && (byteSize(source) > 64 << 20 || !NECBridge.validSoundFont(source.path)) { throw NECError(message: "备份音色无效") }
@@ -178,6 +178,7 @@ extension LibraryFiles {
         game.playMillis = row["playTimeMillis"] as? Int64 ?? 0
         game.options = row["machineOptions"] as? [String:String] ?? [:]
         game.favorite = row["favorite"] as? Bool; game.category = row["category"] as? String
+        game.font = row["fontSelection"] as? String ?? ""
         game.bootDevice = row["bootDevice"] as? String ?? "auto"
         game.startupHint = "已迁移磁盘、游戏内进度和兼容配置。Android 即时档保留在原备份中。"
         for entry in entries {

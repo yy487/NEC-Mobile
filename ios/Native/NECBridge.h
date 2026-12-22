@@ -54,5 +54,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)repack:(NSString *)source target:(NSString *)target;
 + (NSString *)gunzip:(NSString *)source target:(NSString *)target;
 + (NSString *)extractZip:(NSString *)source target:(NSString *)target;
++ (NSString *)extractBackup:(NSString *)source target:(NSString *)target;
 @end
 NS_ASSUME_NONNULL_END

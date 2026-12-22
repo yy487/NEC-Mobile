@@ -34,7 +34,7 @@ jobs:
           import json, os, re
           match = re.search(r'\[ios-only:([a-z,]+)\]',os.environ['SUBJECT'])
           groups = match.group(1).split(',') if match else ['imports','nfd','player','ipad']
-          if not set(groups) <= {'imports','nfd','player','ipad','folders','multi','session','core'}:
+          if not set(groups) <= {'imports','nfd','player','ipad','folders','multi','session','core','phone'}:
               raise ValueError('Unknown simulator flow')
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               print('groups='+json.dumps(groups), file=output)

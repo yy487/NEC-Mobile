@@ -83,7 +83,14 @@ final class LibraryFiles {
         try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temporary = target.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         defer { try? fileManager.removeItem(at: temporary) }
-        try checked(NECBridge.gunzip(source.path, target: temporary.path)); try fileManager.moveItem(at: temporary, to: target); return target
+        try checked(NECBridge.gunzip(source.path, target: temporary.path))
+        if relative == "boot/freedos-v2.hdi" {
+            let index = temporary.appendingPathExtension("pending")
+            defer { try? fileManager.removeItem(at: index) }
+            try DiskStorage.copy(temporary, to: index, level: 9, share: true)
+            try fileManager.moveItem(at: index, to: target)
+        } else { try fileManager.moveItem(at: temporary, to: target) }
+        return target
     }
     func diskInfo(_ file: URL) -> [String: Any] {
         var result = (try? JSONSerialization.jsonObject(with: Data(NECBridge.inspectDisk(file.path).utf8))) as? [String: Any] ?? [:]
@@ -109,14 +116,14 @@ final class LibraryFiles {
         for ref in [game.floppyA, game.floppyB] { if let disk = game.disk(ref), disk.hard { throw NECError(message: "软驱需要软盘镜像") } }
         if let disk = game.disk(game.hardDisk), !disk.hard { throw NECError(message: "硬盘槽需要硬盘镜像") }
     }
-    func files(_ source: URL, depth: Int = 0, includeDirectories:Bool=false) throws -> [URL] {
+    func files(_ source: URL, depth: Int = 0, includeDirectories:Bool=false, limit: Int = 4096) throws -> [URL] {
         guard depth <= 12 else { throw NECError(message: "目录层级过深") }
         let values = try source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isSymbolicLink != true else { throw NECError(message: "导入目录包含符号链接") }
         if values.isDirectory != true { return [source] }
         var result: [URL] = includeDirectories && depth>0 ? [source] : []
         for child in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
-            result += try files(child, depth: depth + 1,includeDirectories:includeDirectories); guard result.count <= 4096 else { throw NECError(message: "请选择单款游戏目录") }
+            result += try files(child, depth: depth + 1,includeDirectories:includeDirectories,limit:limit); guard result.count <= limit else { throw NECError(message: "请选择单款游戏目录") }
         }
         return result
     }
@@ -211,14 +218,16 @@ final class LibraryFiles {
     }
     func fonts(_ game: Game) throws -> [FontChoice] {
         var result: [FontChoice] = []
-        for (key, folder) in [("game", directory(game).appendingPathComponent("firmware-sources/game")), ("global", platformRoot(98).appendingPathComponent("resources"))] {
+        let base = directory(game).appendingPathComponent("firmware-sources")
+        for (key, folder) in [("game", base.appendingPathComponent("game")), ("manual", base.appendingPathComponent("manual")),
+                              ("legacy", base.appendingPathComponent("legacy")), ("global", platformRoot(98).appendingPathComponent("resources"))] {
             let files = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             func priority(_ file: URL) -> Int {
                 ["freecg98.bmp", "font.bmp", "font.rom"].firstIndex(of: file.lastPathComponent.lowercased()) ?? 3
             }
             for file in files.sorted(by: { (priority($0), $0.lastPathComponent) < (priority($1), $1.lastPathComponent) })
-                where file.lastPathComponent.lowercased() == "font.rom" || (file.pathExtension.lowercased() == "bmp" && Self.isBitmapFont(file)) {
-                result.append(FontChoice(id: key + "/" + file.lastPathComponent, name: file.lastPathComponent + " · " + (key == "game" ? "游戏" : "全局"), source: file))
+                where file.lastPathComponent.lowercased() == "font.rom" || (key == "manual" && file.pathExtension.lowercased() == "rom") || (file.pathExtension.lowercased() == "bmp" && Self.isBitmapFont(file)) {
+                result.append(FontChoice(id: key + "/" + file.lastPathComponent, name: file.lastPathComponent + " · " + (key == "global" ? "全局" : "游戏"), source: file))
             }
         }
         return result

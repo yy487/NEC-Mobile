@@ -17,6 +17,10 @@ extension LibraryFiles {
         var owners = [URL:String](), names = [URL:String](), snapshots = [URL:String]()
         var garbage = Set<URL>(), targets = [URL:StorageEntry.Target](), protected = [URL:String]()
         let fm = FileManager.default
+        let expanded = root.appendingPathComponent("templates/boot/freedos-v2.hdi")
+        if fm.fileExists(atPath: expanded.path), !DiskStorage.packed(expanded), byteSize(expanded) == 32_034_816 {
+            garbage.insert(expanded.standardizedFileURL)
+        }
         func children(_ url: URL) throws -> [URL] {
             guard fm.fileExists(atPath:url.path) else { return [] }
             return try fm.contentsOfDirectory(at:url,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey,.fileSizeKey])
