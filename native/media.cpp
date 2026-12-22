@@ -291,7 +291,8 @@ int64_t mediaRead(Media* f,void* data,size_t bytes) try {
     if(uint64_t(f->pos)>=img.length) return 0;
     bytes=std::min(bytes,size_t(img.length-f->pos));
     for(size_t done=0;done<bytes;) {
-        auto at=f->pos%mediaBlock, n=std::min(bytes-done,mediaBlock-at);
+        const size_t at = size_t(f->pos % mediaBlock);
+        const size_t n = std::min(bytes - done, mediaBlock - at);
         memcpy(static_cast<unsigned char*>(data)+done,img.block(f->fd,f->pos/mediaBlock).data()+at,n);
         done+=n; f->pos+=n;
     }
