@@ -90,7 +90,11 @@ final class ImportUITests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "--import-ui-fixtures"]
         app.launch()
         if app.alerts["第一次使用 NEC Mobile？"].waitForExistence(timeout:3) {app.buttons["开始引导"].tap();app.buttons["下一步"].tap();app.buttons["关闭"].tap()}
-        if !app.buttons[platform].exists { app.tabBars.buttons["游戏库"].tap() }
+        if !app.buttons["library.addGame"].waitForExistence(timeout: 3) {
+            let library = app.buttons["游戏库"].firstMatch
+            if library.exists && library.isHittable { library.tap() }
+        }
+        XCTAssertTrue(app.buttons["library.addGame"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons[platform].waitForExistence(timeout:10));app.buttons[platform].tap()
         return app
     }

@@ -302,7 +302,7 @@ struct RootView: View {
         .onChange(of: store.platform) { _ in category = ""; favoritesOnly = false }
         .disabled(store.busy && store.player == nil)
         .alert("第一次使用 NEC Mobile？",isPresented:Binding(get:{!guideSeen},set:{if !$0 {guideSeen=true}})){
-            Button("开始引导"){guideSeen=true;tab=3;showGuide=true};Button("跳过"){guideSeen=true}
+            Button("开始引导"){guideSeen=true;tab=0;showGuide=true};Button("跳过"){guideSeen=true}
         } message:{Text("用四步了解导入、换盘、操作与存档。以后可在设置中重新查看。")}
         .sheet(isPresented:$showGuide, onDismiss: {
             if guideImport { guideImport = false; tab = 0; choose(.games, types: [.data], multiple: true) }

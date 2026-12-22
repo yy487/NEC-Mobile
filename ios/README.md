@@ -8,6 +8,8 @@ GitHub Actions 的 **iOS build** 工作流使用 macOS 和 Xcode。手动运行�
 
 选择完整构建时，Mac 会启动 iPhone 和 iPad 模拟器，使用系统文件选择器走导入、游玩、存读档和退出流程。iPad 组使用日文文件名的两张 FDI。运行日志与画面在 iOS-playthrough 工件中。推到 ios-port 的提交消息带 [ios-ci] 时，也会触发完整构建。
 
+修复单项时，提交消息保留 [ios-ci]，再加 [ios-only:ipad,folders] 等范围标记，复用同一次编译的模拟器产物。可选 ipad、folders、multi、nfd、session、core。仅改验收脚本时可同时加 [ios-sim] 跳过真机打包。
+
 设备安装包位于该次运行的 **Artifacts → NEC-Mobile-iOS-device**；选择构建模拟器时，还会提供 **NEC-Mobile-iOS**。
 
 - `NEC-Mobile-iOS-unsigned.ipa` 用于设备持有人进行个人签名后安装。

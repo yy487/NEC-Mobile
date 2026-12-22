@@ -19,10 +19,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.device_only && '["device"]' || '["device","simulator"]') }}
+        target: ${{ fromJSON(inputs.device_only && '["device"]' || contains(github.event.head_commit.message, '[ios-sim]') && '["simulator"]' || '["device","simulator"]') }}
     runs-on: macos-15
     timeout-minutes: 55
+    outputs:
+      groups: ${{ steps.scope.outputs.groups }}
     steps:
+      - name: Select affected simulator flows
+        id: scope
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          match = re.search(r'\[ios-only:([a-z,]+)\]',os.environ['SUBJECT'])
+          groups = match.group(1).split(',') if match else ['imports','nfd','player','ipad']
+          if not set(groups) <= {'imports','nfd','player','ipad','folders','multi','session','core'}:
+              raise ValueError('Unknown simulator flow')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              print('groups='+json.dumps(groups), file=output)
+          PY
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
@@ -78,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [imports, nfd, player, ipad]
+        group: ${{ fromJSON(needs.build.outputs.groups || '[]') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -110,7 +126,7 @@ jobs:
           retention-days: 14
   package:
     needs: playthrough
-    if: success() && !inputs.device_only
+    if: success() && !inputs.device_only && !contains(github.event.head_commit.message, '[ios-sim]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7

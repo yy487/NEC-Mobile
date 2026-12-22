@@ -68,10 +68,17 @@ try:
     if len(plans) != 1: raise SystemExit(f'Expected one simulator XCTest plan, found {plans}')
     cases={'imports':['testFolderZIPAndDOSImport','testMultiDiskAndInvalidInput'],
            'nfd':['testSingleNFDAndStorage'],'player':['testManualNameAndSession'],'ipad':['testIPadFDI']}
-    methods=cases[group] if group in cases else sum(cases.values(),[])
+    single={'folders':['testFolderZIPAndDOSImport'],'multi':['testMultiDiskAndInvalidInput'],
+            'session':['testManualNameAndSession'],'core':[]}
+    methods=single.get(group, cases.get(group, sum(cases.values(),[])))
     tests=['-only-testing:NECMobileImportUITests/ImportUITests/'+method for method in methods]
     ui_passed = False
+    if group=='core':
+        app=ROOT / 'work/ios-simulator/Release-iphonesimulator/NECMobile.app'
+        run('xcrun','simctl','install',device,str(app),timeout=150)
+        ui_passed=True
     with (ROOT / 'work/ios-import-ui.log').open('w', encoding='utf-8') as log:
+      if methods:
         try:
             check = subprocess.Popen(['xcodebuild', 'test-without-building','-xctestrun',str(plans[0]), '-destination', 'id=' + device,
             '-resultBundlePath', str(result_bundle), '-parallel-testing-enabled', 'NO',
@@ -108,7 +115,7 @@ try:
         details=startup.read_text(encoding='utf8')
         (ROOT/'work/ios-startup-error.txt').write_text(details,encoding='utf8')
         print(details,flush=True)
-    if group in ['imports','nfd','ipad']: raise SystemExit(0 if ui_passed else 1)
+    if group not in ['all','player','core']: raise SystemExit(0 if ui_passed else 1)
     (data / 'Documents').mkdir(exist_ok=True)
     fixture = data / 'Documents/ios-import.zip'
     header = bytearray(0x2b0)
