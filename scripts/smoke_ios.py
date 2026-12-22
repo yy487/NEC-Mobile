@@ -107,7 +107,7 @@ try:
         except subprocess.TimeoutExpired: print('Attachment export timed out; application and runner logs retained.')
     if not ui_passed:
         with (ROOT/'work/ios-runtime.log').open('w',encoding='utf-8') as runtime_log:
-            try: subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m','--style','compact','--predicate','process == "NECMobile"'],stdout=runtime_log,timeout=45,check=False)
+                try: subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m','--style','compact','--predicate','process == "NECMobile" AND subsystem != "com.apple.dt.xctest"'],stdout=runtime_log,timeout=45,check=False)
             except subprocess.TimeoutExpired: print('Partial runtime log retained.')
         print((ROOT / 'work/ios-import-ui.log').read_text(encoding='utf-8')[-14000:])
     if methods: print('Files and library UI: ' + ('passed' if ui_passed else 'failed'),flush=True)

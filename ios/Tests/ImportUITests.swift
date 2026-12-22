@@ -103,14 +103,14 @@ final class ImportUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         openPicker(app)
-        for name in ["テスト1","テスト2"] {
-            let file = findFixture(app, name)
-            XCTAssertTrue(file.waitForExistence(timeout: 10),app.debugDescription)
-            file.tap()
-        }
-        record(app,"ipad-fdi-selected")
-        let open = app.buttons["Open"].firstMatch
-        if open.exists && open.isEnabled { open.tap() } else { app.buttons["Add"].firstMatch.tap() }
+        choose(app, "テスト1")
+        let more = app.buttons["library.addAnotherDisk"]
+        XCTAssertTrue(more.waitForExistence(timeout: 20),app.debugDescription)
+        XCTAssertTrue(app.staticTexts["已选择 1 个文件"].exists)
+        record(app,"ipad-fdi-first")
+        more.tap()
+        XCTAssertTrue(pickerCancel(app).waitForExistence(timeout: 20))
+        choose(app, "テスト2")
         XCTAssertTrue(app.staticTexts["已选择 2 个文件"].waitForExistence(timeout: 20),app.debugDescription)
         record(app,"ipad-fdi-returned")
         addSelected(app,"テスト")

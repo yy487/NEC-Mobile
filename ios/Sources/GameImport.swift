@@ -1,5 +1,43 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
+
+// A drop can contain several independent file-provider promises. Their URLs
+// are valid only inside the provider callbacks, so take one owned copy at a time.
+final class GameFileDrop {
+    private let providers: [NSItemProvider]
+    private var copies = [GameExport]()
+    private var total: Int64 = 0
+    private let complete: (Result<SelectedDocuments,Error>) -> Void
+
+    init(_ providers: [NSItemProvider], complete: @escaping (Result<SelectedDocuments,Error>) -> Void) {
+        self.providers = providers; self.complete = complete
+    }
+    func receive() {
+        guard !providers.isEmpty && providers.count <= 512 else {
+            complete(.failure(NECError(message: "一次最多拖入 512 个文件"))); return
+        }
+        if copies.count == providers.count { complete(.success(SelectedDocuments(staged: copies))); return }
+        let provider = providers[copies.count]
+        guard let identifier = provider.registeredTypeIdentifiers.first(where: {
+            guard let type = UTType($0) else { return false }
+            return type.conforms(to: .data) && !type.conforms(to: .url)
+        }) else { complete(.failure(NECError(message: "请拖入磁盘镜像或游戏 ZIP 文件"))); return }
+        let suggested = provider.suggestedName
+        provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, error in
+            do {
+                if let error = error { throw error }
+                guard let url = url else { throw NECError(message: "文件提供方没有交回可读取的文件") }
+                var name = suggested ?? url.lastPathComponent
+                if (name as NSString).pathExtension.isEmpty && !url.pathExtension.isEmpty { name += "." + url.pathExtension }
+                self.total += byteSize(url)
+                guard self.total <= 8 << 30 else { throw NECError(message: "一次拖入的文件超过 8 GiB") }
+                let copy = try SelectedDocuments.stage(url, named: name)
+                DispatchQueue.main.async { self.copies.append(copy); self.receive() }
+            } catch { DispatchQueue.main.async { self.complete(.failure(error)) } }
+        }
+    }
+}
 
 // Hold the grant (or the picker-owned copy) through preview and commit.
 final class SelectedDocuments {
@@ -7,11 +45,49 @@ final class SelectedDocuments {
     let copied: Bool
     private let local: Bool
     private let scoped: [URL]
-    private var owner: SelectedDocuments?
+    private var owners: [SelectedDocuments] = []
+    private var staged: [GameExport] = []
 
     convenience init(subset: [URL], owner: SelectedDocuments) {
         self.init(subset, local: true)
-        self.owner = owner
+        owners = [owner]
+    }
+
+    convenience init(staged items: [GameExport]) {
+        self.init(items.map(\.file), local: true)
+        staged = items
+    }
+
+    convenience init(combining first: SelectedDocuments, with next: SelectedDocuments) throws {
+        guard first.local && next.local && first.urls.count + next.urls.count <= 512 else {
+            throw NECError(message: "一款游戏最多选择 512 个文件")
+        }
+        let names = Set(first.urls.map { $0.lastPathComponent.lowercased() })
+        guard !next.urls.contains(where: { names.contains($0.lastPathComponent.lowercased()) }) else {
+            throw NECError(message: "已选择同名磁盘，请选择另一张")
+        }
+        self.init(first.urls + next.urls, local: true)
+        owners = [first,next]
+    }
+
+    static func stage(_ source: URL, named name: String) throws -> GameExport {
+        let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) <= 4 << 30 else {
+            throw NECError(message: "请选择不超过 4 GiB 的单张磁盘文件")
+        }
+        let copy = try GameExport(name: name)
+        try fileManager.copyItem(at: source, to: copy.file)
+        return copy
+    }
+
+    // In open-in-place mode a grant can expire between two provider visits.
+    // Copy the single file under coordination, then release the grant.
+    func stageLooseFile() throws -> SelectedDocuments {
+        if local || urls.count != 1 || urls[0].hasDirectoryPath { return self }
+        return try read { source in
+            if try source[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true { return self }
+            return try SelectedDocuments(staged: [Self.stage(source[0], named: urls[0].lastPathComponent)])
+        }
     }
 
     init(_ urls: [URL], copied: Bool = false, local: Bool = false) {
@@ -24,7 +100,7 @@ final class SelectedDocuments {
     deinit {
         scoped.forEach { $0.stopAccessingSecurityScopedResource() }
         // Never delete an original, even if a provider returned a non-temporary URL.
-        if copied && owner == nil {
+        if copied && owners.isEmpty {
             let temporary = fileManager.temporaryDirectory.resolvingSymlinksInPath().path + "/"
             for file in urls where file.resolvingSymlinksInPath().path.hasPrefix(temporary) && !file.hasDirectoryPath {
                 try? fileManager.removeItem(at: file)
@@ -59,6 +135,7 @@ final class GameImportPlan: Identifiable {
     private(set) var disks: [URL] = []
     private(set) var hasDOS = false
     private(set) var title = ""
+    var loose: Bool { folder == nil }
 
     init(documents: SelectedDocuments, platform: Int, files: LibraryFiles) throws {
         self.documents = documents

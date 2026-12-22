@@ -51,13 +51,24 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         let action = afterDismiss; afterDismiss = nil
         if let action = action { DispatchQueue.main.async(execute: action) }
     }
-    func pick(_ request:ImportRequest, complete:@escaping(SelectedDocuments)->Void) -> Bool {
-        guard !presenting, let host = anchor?.viewIfLoaded?.window?.rootViewController,
-              host.presentedViewController == nil else { return false }
-        // Avoid nested coordinated reads of multiple provider URLs.
-        let copy = request.copyFiles
+    func pick(_ request:ImportRequest, overPreview: Bool = false, complete:@escaping(SelectedDocuments)->Void) -> Bool {
+        guard activePicker == nil, let root = anchor?.viewIfLoaded?.window?.rootViewController else { return false }
+        let host: UIViewController
+        if overPreview {
+            guard case .naming? = sheet, let preview = root.presentedViewController, !preview.isBeingDismissed,
+                  preview.presentedViewController == nil else { return false }
+            host = preview
+        } else {
+            guard !presenting, root.presentedViewController == nil else { return false }
+            host = root
+        }
+        // On iPadOS DocumentManager can report an empty materialization list
+        // and never call the delegate for a multi-file Open. Accumulate in-app.
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let multiple = request.multiple && !pad
+        let copy = request.copyFiles && !pad
         let picker=UIDocumentPickerViewController(forOpeningContentTypes:request.types,asCopy:copy)
-        picker.allowsMultipleSelection=request.multiple;picker.delegate=self
+        picker.allowsMultipleSelection=multiple;picker.delegate=self
         picker.modalPresentationStyle = .fullScreen
 #if NEC_FLOW_CHECK
         if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures"){
@@ -72,7 +83,7 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         }
         copying = copy
         host.present(picker,animated:true) { [weak self] in
-            self?.log.notice("Files presented, copy=\(copy), multiple=\(request.multiple)")
+            self?.log.notice("Files presented, copy=\(copy), multiple=\(multiple)")
         }
         picker.presentationController?.delegate=self
         return true
@@ -93,7 +104,7 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         let documents = SelectedDocuments(urls, copied: copying)
         let finished = { [weak self] in
             guard let self=self,self.activePicker===picker else{return}
-            self.activePicker=nil;self.presenting=false
+            self.activePicker=nil;self.presenting = self.sheet != nil
             self.log.notice("Files dismissed, \(urls.count) items")
             DispatchQueue.main.async { callback(documents) }
         }
@@ -110,18 +121,20 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
     }
 }
 struct GameImportNameView: View {
-    let plan: GameImportPlan
+    @State private var plan: GameImportPlan
     let target: Game?
-    let submit: (String, [URL]) -> Void
+    let addDisk: (GameImportPlan, @escaping (GameImportPlan) -> Void) -> Void
+    let submit: (GameImportPlan, String, [URL]) -> Void
     let dos: () -> Void
     let cancel: () -> Void
     @State private var name: String
     @State private var manual=false
     @State private var excluded = Set<URL>()
     private var selected: [URL] { plan.disks.filter { !excluded.contains($0) } }
-    init(plan: GameImportPlan, target: Game?, submit: @escaping (String, [URL]) -> Void,
+    init(plan: GameImportPlan, target: Game?, addDisk: @escaping (GameImportPlan, @escaping (GameImportPlan) -> Void) -> Void,
+         submit: @escaping (GameImportPlan, String, [URL]) -> Void,
          dos: @escaping () -> Void, cancel: @escaping () -> Void) {
-        self.plan = plan; self.target = target; self.submit = submit; self.dos = dos; self.cancel = cancel
+        _plan = State(initialValue: plan); self.addDisk = addDisk; self.target = target; self.submit = submit; self.dos = dos; self.cancel = cancel
         _name = State(initialValue: plan.title)
     }
     var body: some View {
@@ -140,8 +153,16 @@ struct GameImportNameView: View {
                 }
                 if plan.hasDOS { Button("改为从整个目录建立 DOS 硬盘", action: dos) }
             }
+            if plan.loose && UIDevice.current.userInterfaceIdiom == .pad {
+                Button { addDisk(plan) { value in
+                    plan = value
+                    if !manual { name = value.title }
+                } } label: { Label("继续添加磁盘", systemImage: "plus.circle") }
+                    .accessibilityIdentifier("library.addAnotherDisk")
+                Text("逐张点选直到盘组齐全，最后一次入库。也可以从“文件”将多张磁盘一起拖到游戏库。").font(.caption)
+            }
             Button(target == nil ? "添加到游戏库" : "追加所选磁盘") {
-                submit(manual ? name : plan.title, selected)
+                submit(plan, manual ? name : plan.title, selected)
             }.accessibilityIdentifier("library.confirmImport")
                 .disabled(selected.isEmpty || (manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)))
             Text("已选择 \(selected.count) 个文件").foregroundColor(.secondary)
@@ -224,6 +245,7 @@ struct RootView: View {
     @State private var guideImport = false
     @State private var remaining: [SelectedDocuments] = []
     @State private var pendingRequest: ImportRequest?
+    @State private var dropTarget = false
     private func choose(_ purpose: ImportPurpose, types: [UTType], multiple: Bool = false) {
         guard !store.busy && !presentation.presenting else { return }
         remaining = []; pendingRequest = nil
@@ -240,6 +262,10 @@ struct RootView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         platformSwitch
+                        if UIDevice.current.userInterfaceIdiom == .pad && store.games.isEmpty && !store.busy {
+                            Label("多盘游戏可从“文件”一起拖入，或选第一张后点“继续添加磁盘”。", systemImage: "tray.and.arrow.down")
+                                .font(.callout).foregroundColor(.secondary)
+                        }
                         if presentation.cancelledMultiSelection && !store.busy {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("本次多选未收到文件。如果点“打开”后没有反应，可改用本机目录。").font(.caption)
@@ -299,6 +325,13 @@ struct RootView: View {
             else { tabs }
         }
         .background(PickerAnchor(presentation:presentation).frame(width:0,height:0))
+        .onDrop(of: [UTType.data], isTargeted: $dropTarget, perform: acceptDrop)
+        .overlay {
+            if dropTarget && store.player == nil {
+                Label("松开以导入 PC-\(store.platform) 游戏", systemImage: "tray.and.arrow.down")
+                    .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).allowsHitTesting(false)
+            }
+        }
         .onChange(of: store.platform) { _ in category = ""; favoritesOnly = false }
         .disabled(store.busy && store.player == nil)
         .alert("第一次使用 NEC Mobile？",isPresented:Binding(get:{!guideSeen},set:{if !$0 {guideSeen=true}})){
@@ -329,11 +362,11 @@ struct RootView: View {
                 presentation.transition { receive(SelectedDocuments([url], local: true), request: request) }
             }, cancel: presentation.close)
         case .naming(let plan, let target):
-            GameImportNameView(plan: plan, target: target?.wrappedValue, submit: { name, disks in
+            GameImportNameView(plan: plan, target: target?.wrappedValue, addDisk: addDisk, submit: { current, name, disks in
                 let gameID = target?.wrappedValue.id
                 presentation.transition {
                     store.perform(gameID == nil ? "正在导入游戏…" : "正在追加磁盘…", operation: {
-                        try plan.commit(store.files, name: name, disks: disks, gameID: gameID)
+                        try current.commit(store.files, name: name, disks: disks, gameID: gameID)
                     }) { game in
                         if let target = target {
                             target.wrappedValue.media = game.media
@@ -403,6 +436,31 @@ struct RootView: View {
     private func prepareDOS(_ plan: GameImportPlan) {
         store.perform("正在准备 DOS 目录…", operation: { try plan.stageDOS(store.files) }) { presentation.show(.dos($0)) }
     }
+    private func acceptDrop(_ items: [NSItemProvider]) -> Bool {
+        guard !items.isEmpty, !store.busy, store.player == nil, !presentation.presenting, !showGuide else { return false }
+        let request = ImportRequest(purpose: .games, types: [.data], multiple: true, platform: store.platform)
+        remaining = []; pendingRequest = nil
+        store.busy = true; store.progress = "正在接收拖入的文件…"
+        GameFileDrop(items) { result in
+            store.busy = false; store.progress = ""
+            switch result {
+            case .success(let documents): receive(documents, request: request)
+            case .failure(let error): store.error = error.localizedDescription
+            }
+        }.receive()
+        return true
+    }
+    private func addDisk(_ plan: GameImportPlan, done: @escaping (GameImportPlan) -> Void) {
+        let request = ImportRequest(purpose: .games, types: [.data], multiple: false, platform: plan.platform)
+        let shown = presentation.pick(request, overPreview: true) { documents in
+            store.perform("正在加入盘组…", operation: {
+                let next = try documents.stageLooseFile()
+                let combined = try SelectedDocuments(combining: plan.documents, with: next)
+                return try GameImportPlan(documents: combined, platform: plan.platform, files: store.files)
+            }, complete: done)
+        }
+        if !shown { store.error = "文件选择器暂不可用，已保留当前盘组" }
+    }
     private func cancelBatch() { remaining = []; pendingRequest = nil; presentation.close() }
     private func advanceBatch() {
         guard !remaining.isEmpty else { pendingRequest = nil; return }
@@ -431,7 +489,8 @@ struct RootView: View {
             let target: Binding<Game>?
             if case .append(let game) = purpose { target = game } else { target = nil }
             store.perform("正在识别游戏文件…", operation: {
-                try GameImportPlan(documents: documents, platform: platform, files: store.files)
+                let inputs = request.types == [.data] ? try documents.stageLooseFile() : documents
+                return try GameImportPlan(documents: inputs, platform: platform, files: store.files)
             }) { plan in
                 if plan.disks.isEmpty && target == nil { prepareDOS(plan) }
                 else if plan.disks.isEmpty { store.error = "没有找到可追加的磁盘" }
