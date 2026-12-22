@@ -20,6 +20,8 @@ if len(sys.argv)==3 and sys.argv[1]=='--fixtures':
     (fixtures / 'UI-Bad.d88').write_bytes(b'incomplete disk')
     # Use the distributable FreeDOS disk for the PC-98 Files picker and mount test.
     fdi = gzip.decompress((ROOT/'app/src/main/assets/dos/boot/freedos-v2.fdi.gz').read_bytes())
+    (fixtures/'テスト1.fdi').write_bytes(fdi)
+    (fixtures/'テスト2.fdi').write_bytes(fdi)
     offset, length, sector_size, sectors, heads, cylinders = struct.unpack_from('<6I', fdi, 8)
     assert sector_size == 1024 and heads == 2 and cylinders * heads <= 163 and sectors <= 26
     assert length == cylinders * heads * sectors * sector_size
@@ -51,19 +53,21 @@ compatible=[r for r in runtimes if r.get('isAvailable') and '.iOS-' in r['identi
 if not compatible: raise SystemExit('No iOS simulator runtime matching '+sdk_version)
 runtime=max(compatible,key=lambda r:tuple(map(int,r['version'].split('.'))))
 available=json.loads(run('xcrun','simctl','list','devices','available','-j',timeout=180))['devices'].get(runtime['identifier'],[])
-prepared=next((d for d in available if d['name'].startswith('iPhone')),None)
+group=os.environ.get('NEC_FLOW_GROUP','all')
+family='iPad' if group=='ipad' else 'iPhone'
+prepared=next((d for d in available if d['name'].startswith(family)),None)
 created=prepared is None
-device=run('xcrun','simctl','create','NEC Mobile CI','com.apple.CoreSimulator.SimDeviceType.iPhone-16',runtime['identifier']) if created else prepared['udid']
-print('Testing iOS '+runtime['version']+' with '+device,flush=True)
+model='iPad-Air-11-inch-M2' if family=='iPad' else 'iPhone-16'
+device=run('xcrun','simctl','create','NEC Mobile CI','com.apple.CoreSimulator.SimDeviceType.'+model,runtime['identifier']) if created else prepared['udid']
+print('Testing iOS '+runtime['version']+' with '+family+' '+device,flush=True)
 try:
     if not prepared or prepared['state']!='Booted': run('xcrun','simctl','boot',device)
     subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,timeout=600)
     result_bundle = ROOT / 'work/ios-import-ui.xcresult'
     plans = list((ROOT / 'work/ios-simulator').rglob('*.xctestrun'))
     if len(plans) != 1: raise SystemExit(f'Expected one simulator XCTest plan, found {plans}')
-    group=os.environ.get('NEC_FLOW_GROUP','all')
     cases={'imports':['testFolderZIPAndDOSImport','testMultiDiskAndInvalidInput'],
-           'nfd':['testSingleNFDAndStorage'],'player':['testManualNameAndSession']}
+           'nfd':['testSingleNFDAndStorage'],'player':['testManualNameAndSession'],'ipad':['testIPadFDI']}
     methods=cases[group] if group in cases else sum(cases.values(),[])
     tests=['-only-testing:NECMobileImportUITests/ImportUITests/'+method for method in methods]
     ui_passed = False
@@ -104,7 +108,7 @@ try:
         details=startup.read_text(encoding='utf8')
         (ROOT/'work/ios-startup-error.txt').write_text(details,encoding='utf8')
         print(details,flush=True)
-    if group in ['imports','nfd']: raise SystemExit(0 if ui_passed else 1)
+    if group in ['imports','nfd','ipad']: raise SystemExit(0 if ui_passed else 1)
     (data / 'Documents').mkdir(exist_ok=True)
     fixture = data / 'Documents/ios-import.zip'
     header = bytearray(0x2b0)

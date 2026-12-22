@@ -1,39 +1,44 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import OSLog
 
 let necBackground = Color(red: 22/255, green: 27/255, blue: 25/255)
 let necSurface = Color(red: 32/255, green: 39/255, blue: 36/255)
 let necAccent = Color(red: 199/255, green: 236/255, blue: 170/255)
 
-enum ImportPurpose { case games, dos, resource(Game?), soundfont, template }
+enum ImportPurpose { case games, append(Binding<Game>), backup, dos, resource(Game?), soundfont, template }
 struct ImportRequest: Identifiable {
     let id = UUID()
     var purpose: ImportPurpose; var types: [UTType]; var multiple: Bool; var platform: Int
+    var copyFiles: Bool {
+        switch purpose {
+        case .games, .append: return types != [.folder]
+        case .resource: return multiple
+        default: return false
+        }
+    }
 }
-final class SelectedDocuments {
-    let urls:[URL]
-    private let scoped:[URL]
-    init(_ urls:[URL]) { self.urls=urls;scoped=urls.filter{$0.startAccessingSecurityScopedResource()} }
-    deinit { scoped.forEach{$0.stopAccessingSecurityScopedResource()} }
-}
-struct GameImportRequest: Identifiable { let id = UUID(); let documents:SelectedDocuments; let platform:Int; let folder:Bool; var urls:[URL]{documents.urls} }
 enum LibrarySheet: Identifiable {
-    case naming(GameImportRequest), dos(DosDraft), share(URL), repair(Binding<Game>)
+    case local(ImportRequest), naming(GameImportPlan, Binding<Game>?), dos(DosDraft), share(URL), export(GameExport), repair(Binding<Game>)
     var id: String {
         switch self {
-        case .naming(let request): return "naming-\(request.id)"
+        case .local(let request): return "local-\(request.id)"
+        case .naming(let plan, _): return "naming-\(plan.id)"
         case .dos(let draft): return "dos-\(draft.id)"
         case .share(let url): return "share-" + url.path
+        case .export(let item): return "export-" + item.file.path
         case .repair(let game): return "repair-" + game.wrappedValue.id
         }
     }
 }
 final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    private let log = Logger(subsystem: "org.necmobile.ios", category: "Import")
     weak var anchor:UIViewController?
     private var activePicker:UIDocumentPickerViewController?
     private var selected:((SelectedDocuments)->Void)?
     @Published var sheet: LibrarySheet?
     @Published private(set) var presenting = false
+    @Published var cancelledMultiSelection = false
     private var afterDismiss: (() -> Void)?
     func show(_ value: LibrarySheet) { presenting = true; sheet = value }
     func close() { sheet = nil }
@@ -47,21 +52,36 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         if let action = action { DispatchQueue.main.async(execute: action) }
     }
     func pick(_ request:ImportRequest, complete:@escaping(SelectedDocuments)->Void) -> Bool {
-        guard !presenting,let host=anchor,host.viewIfLoaded?.window != nil else{return false}
-        let picker=UIDocumentPickerViewController(forOpeningContentTypes:request.types,asCopy:false)
+        guard !presenting, let host = anchor?.viewIfLoaded?.window?.rootViewController,
+              host.presentedViewController == nil else { return false }
+        // Avoid nested coordinated reads of multiple provider URLs.
+        let copy = request.copyFiles
+        let picker=UIDocumentPickerViewController(forOpeningContentTypes:request.types,asCopy:copy)
         picker.allowsMultipleSelection=request.multiple;picker.delegate=self
-        picker.modalPresentationStyle=UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
+        picker.modalPresentationStyle = .fullScreen
 #if NEC_FLOW_CHECK
         if ProcessInfo.processInfo.arguments.contains("--import-ui-fixtures"){
             picker.directoryURL=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("ImportUI",isDirectory:true)
         }
 #endif
-        presenting=true;activePicker=picker;selected=complete
-        host.present(picker,animated:true)
+        presenting=true;activePicker=picker
+        selected = { [weak self] documents in
+            if documents.urls.isEmpty {
+                if case .games = request.purpose, request.multiple { self?.cancelledMultiSelection = true }
+            } else { complete(documents) }
+        }
+        copying = copy
+        host.present(picker,animated:true) { [weak self] in
+            self?.log.notice("Files presented, copy=\(copy), multiple=\(request.multiple)")
+        }
         picker.presentationController?.delegate=self
         return true
     }
-    func documentPicker(_ picker:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {finishPicker(picker,urls)}
+    private var copying = false
+    func documentPicker(_ picker:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+        log.notice("Files returned \(urls.count) items")
+        finishPicker(picker,urls)
+    }
     func documentPickerWasCancelled(_ picker:UIDocumentPickerViewController) {finishPicker(picker,[])}
     func presentationControllerDidDismiss(_ controller:UIPresentationController) {
         if let picker=controller.presentedViewController as? UIDocumentPickerViewController {finishPicker(picker,[])}
@@ -70,49 +90,67 @@ final class LibraryPresentation: NSObject, ObservableObject, UIDocumentPickerDel
         guard activePicker===picker,let callback=selected else{return}
         selected=nil
         // Files can revoke provider access once its controller is dismissed.
-        let documents=SelectedDocuments(urls)
+        let documents = SelectedDocuments(urls, copied: copying)
         let finished = { [weak self] in
             guard let self=self,self.activePicker===picker else{return}
             self.activePicker=nil;self.presenting=false
-            if !urls.isEmpty {DispatchQueue.main.async{callback(documents)}}
+            self.log.notice("Files dismissed, \(urls.count) items")
+            DispatchQueue.main.async { callback(documents) }
         }
-        if picker.isBeingDismissed,let coordinator=picker.transitionCoordinator,
-           coordinator.animate(alongsideTransition:nil,completion:{_ in finished()}) {return}
-        if picker.presentingViewController != nil {picker.dismiss(animated:true,completion:finished)} else {finished()}
+        // UIKit may start its own dismissal just after the delegate returns.
+        DispatchQueue.main.async {
+            if picker.isBeingDismissed {
+                if let coordinator = picker.transitionCoordinator,
+                   coordinator.animate(alongsideTransition: nil, completion: { _ in finished() }) { return }
+                finished()
+            } else if picker.presentingViewController != nil {
+                picker.dismiss(animated: true, completion: finished)
+            } else { finished() }
+        }
     }
 }
 struct GameImportNameView: View {
-    let request: GameImportRequest
-    let submit: (String) -> Void
+    let plan: GameImportPlan
+    let target: Game?
+    let submit: (String, [URL]) -> Void
+    let dos: () -> Void
     let cancel: () -> Void
     @State private var name: String
     @State private var manual=false
-    let suggested:String
-    init(request: GameImportRequest, submit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
-        self.request = request; self.submit = submit; self.cancel = cancel
-        let first=request.urls.first
-        let parent=first?.deletingLastPathComponent()
-        let folder=request.folder || first?.hasDirectoryPath == true
-        let common=request.urls.count>1 && request.urls.allSatisfy{$0.deletingLastPathComponent()==parent}
-        let title=folder ? first?.lastPathComponent : common ? parent?.lastPathComponent : first?.deletingPathExtension().lastPathComponent
-        suggested=String((title?.isEmpty==false ? title! : "游戏").prefix(80));_name=State(initialValue:suggested)
+    @State private var excluded = Set<URL>()
+    private var selected: [URL] { plan.disks.filter { !excluded.contains($0) } }
+    init(plan: GameImportPlan, target: Game?, submit: @escaping (String, [URL]) -> Void,
+         dos: @escaping () -> Void, cancel: @escaping () -> Void) {
+        self.plan = plan; self.target = target; self.submit = submit; self.dos = dos; self.cancel = cancel
+        _name = State(initialValue: plan.title)
     }
     var body: some View {
         NavigationView { Form {
-            Text("已选择 \(request.urls.count) 个文件").foregroundColor(.secondary)
-            ForEach(request.urls, id: \.self) { Text($0.lastPathComponent).font(.caption).foregroundColor(.secondary) }
-            Section("游戏名称") {
-                if manual {
-                    TextField("游戏名称",text:$name).accessibilityIdentifier("library.importName")
-                    Button("使用来源名称"){manual=false}
-                } else {
-                    Text(suggested).accessibilityIdentifier("library.suggestedName")
-                    Button("手动填写游戏名"){manual=true}.accessibilityIdentifier("library.useManualName")
+            if let target = target {
+                Text("追加到「\(target.name)」。同名磁盘会跳过，原盘、默认盘位和存档保持不变。")
+            } else {
+                Section("游戏名称") {
+                    if manual {
+                        TextField("游戏名称",text:$name).accessibilityIdentifier("library.importName")
+                        Button("使用来源名称"){manual=false}
+                    } else {
+                        Text(plan.title).accessibilityIdentifier("library.suggestedName")
+                        Button("手动填写游戏名"){manual=true}.accessibilityIdentifier("library.useManualName")
+                    }
                 }
+                if plan.hasDOS { Button("改为从整个目录建立 DOS 硬盘", action: dos) }
             }
-            Button("添加到游戏库") { submit(manual ? name : suggested) }.accessibilityIdentifier("library.confirmImport")
-                .disabled(manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80))
-        }.navigationTitle("添加游戏").toolbar { Button("取消", action: cancel) } }.navigationViewStyle(.stack)
+            Button(target == nil ? "添加到游戏库" : "追加所选磁盘") {
+                submit(manual ? name : plan.title, selected)
+            }.accessibilityIdentifier("library.confirmImport")
+                .disabled(selected.isEmpty || (manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)))
+            Text("已选择 \(selected.count) 个文件").foregroundColor(.secondary)
+            ForEach(plan.disks, id: \.self) { file in
+                Toggle(plan.label(file), isOn: Binding(get: { !excluded.contains(file) }, set: {
+                    if $0 { excluded.remove(file) } else { excluded.insert(file) }
+                }))
+            }
+        }.navigationTitle(target == nil ? "添加游戏" : "追加磁盘").toolbar { Button("取消", action: cancel) } }.navigationViewStyle(.stack)
     }
 }
 struct ShareView: UIViewControllerRepresentable {
@@ -176,58 +214,106 @@ struct RootView: View {
     @State private var query98 = ""
     @State private var filter88 = 0
     @State private var filter98 = 0
+    @State private var favoritesOnly = false
+    @State private var category = ""
     @State private var resume: Game?
     @State private var tab = 0
     @AppStorage("guideSeen") private var guideSeen=false
     @State private var showGuide=false
+    @AppStorage("desktopMode") private var desktop = false
+    @State private var guideImport = false
+    @State private var remaining: [SelectedDocuments] = []
+    @State private var pendingRequest: ImportRequest?
     private func choose(_ purpose: ImportPurpose, types: [UTType], multiple: Bool = false) {
         guard !store.busy && !presentation.presenting else { return }
+        remaining = []; pendingRequest = nil
         let request=ImportRequest(purpose:purpose,types:types,multiple:multiple,platform:store.platform)
+        presentation.cancelledMultiSelection = false
+        if types.isEmpty { presentation.show(.local(request)); return }
         if !presentation.pick(request,complete:{receive($0,request:request)}) {store.error="文件选择器暂不可用，请关闭当前弹层再试"}
     }
     private func errorPresented(inSheet: Bool) -> Binding<Bool> {
         Binding(get: { store.error != nil && store.player == nil && (inSheet ? presentation.sheet != nil : !presentation.presenting) }, set: { if !$0 { store.error = nil } })
     }
-    var body: some View {
-        TabView(selection: $tab) {
-            NavigationView {
+    private var library: some View {
+        NavigationView {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         platformSwitch
+                        if presentation.cancelledMultiSelection && !store.busy {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("本次多选未收到文件。如果点“打开”后没有反应，可改用本机目录。").font(.caption)
+                                Button("从本机目录导入") { choose(.games, types: []) }
+                            }
+                        }
                         if store.busy { ProgressView(store.progress).frame(maxWidth: .infinity) }
                         if let recent = store.games.first(where: { $0.played != nil }) { recentCard(recent) }
                         HStack { Text("全部游戏").font(.headline); Spacer(); Text("\(visible.count) / \(store.games.count) 款").font(.caption).foregroundColor(.secondary) }
                         HStack {
                             TextField("搜索游戏", text: store.platform == 88 ? $query88 : $query98).textFieldStyle(.roundedBorder).autocapitalization(.none)
-                            Menu { ForEach(0..<(store.platform == 88 ? 2 : 4), id: \.self) { value in Button(["全部类型", "软盘", "硬盘", "混合介质"][value]) { if store.platform == 88 { filter88 = value } else { filter98 = value } } } } label: { Image(systemName: "line.3.horizontal.decrease.circle").font(.title2) }.accessibilityLabel("按镜像类型筛选")
+                            Button { favoritesOnly.toggle() } label: { Image(systemName: favoritesOnly ? "star.fill" : "star") }
+                                .accessibilityLabel(favoritesOnly ? "显示所有游戏" : "只看收藏")
+                            Menu {
+                                ForEach(0..<(store.platform == 88 ? 2 : 4), id: \.self) { value in
+                                    Button(["全部类型", "软盘", "硬盘", "混合介质"][value]) {
+                                        if store.platform == 88 { filter88 = value } else { filter98 = value }
+                                    }
+                                }
+                                if !categories.isEmpty {
+                                    Picker("分类", selection: $category) {
+                                        Text("全部分类").tag("")
+                                        ForEach(categories, id: \.self) { Text($0).tag($0) }
+                                    }
+                                }
+                            } label: { Image(systemName: filter != 0 || !category.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.title2) }.accessibilityLabel("按镜像类型或分类筛选")
                         }
+                        if !category.isEmpty { Button("分类 · \(category)  ×") { category = "" } }
                         LazyVStack(spacing: 0) { ForEach(visible) { game in gameRow(game) } }
                         if visible.isEmpty { Text(store.games.isEmpty ? "添加镜像、游戏文件夹或 ZIP 以建立游戏库" : "没有符合条件的游戏").foregroundColor(.secondary).frame(maxWidth: .infinity).padding() }
                     }.padding(20)
                 }.background(necBackground).navigationTitle("NEC Mobile").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         Menu {
-                            Button("选择单张磁盘镜像") { choose(.games, types: [.item]) }.accessibilityIdentifier("library.importSingle")
-                            Button("选择多张磁盘镜像") { choose(.games, types: [.item], multiple: true) }.accessibilityIdentifier("library.importImages")
+                            Button("选择单张磁盘镜像") { choose(.games, types: [.data]) }.accessibilityIdentifier("library.importSingle")
+                            Button("选择多张磁盘镜像") { choose(.games, types: [.data], multiple: true) }.accessibilityIdentifier("library.importImages")
                             Button("游戏文件夹") { choose(.games, types: [.folder]) }.accessibilityIdentifier("library.importFolder")
-                            Button("游戏 ZIP") { choose(.games, types: [.zip]) }.accessibilityIdentifier("library.importZip")
+                            Button("从本机目录导入") { choose(.games, types: []) }
+                            Button("游戏 ZIP") { choose(.games, types: [.zip], multiple: true) }.accessibilityIdentifier("library.importZip")
                             if store.platform == 98 { Button("DOS 游戏目录") { choose(.dos, types: [.folder]) }.accessibilityIdentifier("library.importDOS"); Button("DOS 游戏 ZIP") { choose(.dos, types: [.zip]) } }
                         } label: { Label("添加游戏", systemImage: "plus") }
                             .accessibilityIdentifier("library.addGame").disabled(store.busy)
                     }
-            }.navigationViewStyle(.stack).id(store.platform).tabItem { Label("游戏库", systemImage: "books.vertical") }.tag(0)
-            NavigationView { UpdatesView() }.navigationViewStyle(.stack).tabItem { Label("最近更新", systemImage: "book") }.tag(1)
-            NavigationView { StorageView(store: store) }.navigationViewStyle(.stack).tabItem { Label("存储清理", systemImage:"internaldrive") }.tag(2)
+        }.navigationViewStyle(.stack).id(store.platform)
+    }
+    private var tabs: some View {
+        TabView(selection: $tab) {
+            library.tabItem { Label("游戏库", systemImage: "books.vertical") }.tag(0)
+            NavigationView { GameProgressView(store: store) }.navigationViewStyle(.stack).tabItem { Label("进度", systemImage: "clock.arrow.circlepath") }.tag(1)
+            NavigationView { ManagementView(store: store, choose: choose, present: presentation.show) }.navigationViewStyle(.stack).tabItem { Label("管理", systemImage:"tray.full") }.tag(2)
             NavigationView { PlatformSettingsView(store: store, choose: choose) }.navigationViewStyle(.stack).tabItem { Label("设置", systemImage: "gearshape") }.tag(3)
         }
+    }
+    var body: some View {
+        Group {
+            if desktop { ComputerDesktop(store: store, choose: choose, present: presentation.show) }
+            else { tabs }
+        }
         .background(PickerAnchor(presentation:presentation).frame(width:0,height:0))
+        .onChange(of: store.platform) { _ in category = ""; favoritesOnly = false }
         .disabled(store.busy && store.player == nil)
         .alert("第一次使用 NEC Mobile？",isPresented:Binding(get:{!guideSeen},set:{if !$0 {guideSeen=true}})){
             Button("开始引导"){guideSeen=true;tab=3;showGuide=true};Button("跳过"){guideSeen=true}
         } message:{Text("用四步了解导入、换盘、操作与存档。以后可在设置中重新查看。")}
-        .sheet(isPresented:$showGuide){ NavigationView{GuideView().toolbar{Button("关闭"){showGuide=false}}}.navigationViewStyle(.stack) }
-        .sheet(item: $presentation.sheet, onDismiss: presentation.didDismiss) { active in
-            sheetContent(active).disabled(store.busy).interactiveDismissDisabled(store.busy)
+        .sheet(isPresented:$showGuide, onDismiss: {
+            if guideImport { guideImport = false; tab = 0; choose(.games, types: [.data], multiple: true) }
+        }) {
+            NavigationView { GuideView(addGame: { guideImport = true; showGuide = false }).toolbar { Button("关闭") { showGuide = false } } }.navigationViewStyle(.stack)
+        }
+        .sheet(item: $presentation.sheet, onDismiss: {
+            presentation.didDismiss()
+            if pendingRequest != nil { advanceBatch() }
+        }) { active in
+            sheetContent(active).disabled(store.busy).interactiveDismissDisabled(store.busy || !remaining.isEmpty)
                 .alert("操作未完成", isPresented: errorPresented(inSheet: true)) { Button("知道了") { store.error = nil } } message: { Text(store.error ?? "") }
         }
         .fullScreenCover(item: $store.player) { PlayerView(session: $0).id($0.id).environmentObject(store) }
@@ -238,19 +324,50 @@ struct RootView: View {
     }
     @ViewBuilder private func sheetContent(_ active: LibrarySheet) -> some View {
         switch active {
-        case .naming(let request):
-            GameImportNameView(request: request, submit: { name in
-                presentation.transition { store.importGames(request.urls, name: name, platform: request.platform,access:request.documents) { _ in imported(request.platform) } }
+        case .local(let request):
+            LocalGameFiles(store: store, select: { url in
+                presentation.transition { receive(SelectedDocuments([url], local: true), request: request) }
             }, cancel: presentation.close)
-        case .dos(let draft): DOSWizard(store: store, draft: draft) { imported(98) }
+        case .naming(let plan, let target):
+            GameImportNameView(plan: plan, target: target?.wrappedValue, submit: { name, disks in
+                let gameID = target?.wrappedValue.id
+                presentation.transition {
+                    store.perform(gameID == nil ? "正在导入游戏…" : "正在追加磁盘…", operation: {
+                        try plan.commit(store.files, name: name, disks: disks, gameID: gameID)
+                    }) { game in
+                        if let target = target {
+                            target.wrappedValue.media = game.media
+                            target.wrappedValue.diagnostics = game.diagnostics
+                            target.wrappedValue.userDisk = game.userDisk
+                            if target.wrappedValue.startupReady == false && game.startupReady == true {
+                                target.wrappedValue.floppyA = game.floppyA; target.wrappedValue.floppyB = game.floppyB
+                                target.wrappedValue.hardDisk = game.hardDisk; target.wrappedValue.bootDevice = game.bootDevice
+                                target.wrappedValue.startupHint = game.startupHint; target.wrappedValue.startupReady = true
+                            }
+                        } else { imported(plan.platform); advanceBatch() }
+                    }
+                }
+            }, dos: { presentation.transition { prepareDOS(plan) } }, cancel: cancelBatch)
+        case .dos(let draft): DOSWizard(store: store, draft: draft, imported: {
+            imported(98)
+            if !remaining.isEmpty { pendingRequest = ImportRequest(purpose: .games, types: [.zip], multiple: false, platform: 98) }
+        }, cancelled: { remaining = [] })
         case .share(let url): ShareView(url: url, complete: presentation.close)
+        case .export(let item): ShareView(url: item.file) { withExtendedLifetime(item) { presentation.close() } }
         case .repair(let game): RepairNamesView(store: store, game: game)
         }
     }
-    private func imported(_ platform: Int) { if platform == 88 { query88 = ""; filter88 = 0 } else { query98 = ""; filter98 = 0 }; tab = 0 }
+    private func imported(_ platform: Int) { if platform == 88 { query88 = ""; filter88 = 0 } else { query98 = ""; filter98 = 0 }; favoritesOnly = false; category = ""; tab = 0 }
     private var query: String { (store.platform == 88 ? query88 : query98).trimmingCharacters(in: .whitespacesAndNewlines) }
     private var filter: Int { store.platform == 88 ? filter88 : filter98 }
-    private var visible: [Game] { store.games.filter { game in (filter == 0 || game.mediaType == filter) && (query.isEmpty || game.name.localizedCaseInsensitiveContains(query) || game.media.contains { $0.name.localizedCaseInsensitiveContains(query) }) } }
+    private var categories: [String] { Set(store.games.compactMap(\.category)).filter { !$0.isEmpty }.sorted() }
+    private var visible: [Game] {
+        store.games.filter { game in
+            (!favoritesOnly || game.favorite == true) && (category.isEmpty || game.category == category)
+                && (filter == 0 || game.mediaType == filter)
+                && (query.isEmpty || game.name.localizedCaseInsensitiveContains(query) || game.media.contains { $0.name.localizedCaseInsensitiveContains(query) })
+        }
+    }
     private var platformSwitch: some View { Picker("游戏平台", selection: $store.platform) { Text("PC-98").tag(98); Text("PC-88").tag(88) }.pickerStyle(.segmented) }
     private func start(_ game: Game) { if StateStore(store.files.directory(game)).hasAuto() { resume = game } else { store.start(game) } }
     private func recentCard(_ game: Game) -> some View {
@@ -273,6 +390,7 @@ struct RootView: View {
                     HStack(spacing: 11) {
                         if let image = UIImage(contentsOfFile: store.files.directory(game).appendingPathComponent("cover.png").path) { Image(uiImage: image).resizable().scaledToFill().frame(width: 43, height: 43).clipped().cornerRadius(11) }
                         else { Image(systemName: game.mediaType == 1 ? "externaldrive" : "internaldrive").frame(width: 43, height: 43).background(necSurface).cornerRadius(11) }
+                        if game.favorite == true { Image(systemName: "star.fill").foregroundColor(necAccent) }
                         VStack(alignment: .leading, spacing: 3) { Text(game.name).font(.system(size: 15, weight: .semibold)).lineLimit(2); Text(game.mediaInfo).font(.caption).foregroundColor(.secondary); if game.playMillis > 0 { Text("游玩 \(duration(game.playMillis))").font(.caption2).foregroundColor(.secondary) } }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.buttonStyle(.plain)
@@ -282,17 +400,48 @@ struct RootView: View {
             Divider()
         }
     }
+    private func prepareDOS(_ plan: GameImportPlan) {
+        store.perform("正在准备 DOS 目录…", operation: { try plan.stageDOS(store.files) }) { presentation.show(.dos($0)) }
+    }
+    private func cancelBatch() { remaining = []; pendingRequest = nil; presentation.close() }
+    private func advanceBatch() {
+        guard !remaining.isEmpty else { pendingRequest = nil; return }
+        let next = remaining.removeFirst()
+        let request = pendingRequest ?? ImportRequest(purpose: .games, types: [.zip], multiple: false, platform: store.platform)
+        pendingRequest = nil
+        receive(next, request: request)
+    }
     private func receive(_ documents: SelectedDocuments, request: ImportRequest) {
         let urls=documents.urls
         let purpose = request.purpose, platform = request.platform
         switch purpose {
-        case .games:
-            presentation.show(.naming(GameImportRequest(documents:documents,platform:platform,folder:request.types == [.folder])))
+        case .backup:
+            store.perform("正在还原独立游戏副本…", operation: {
+                try documents.read { try store.files.restoreBackup($0[0]) }
+            }) { game in store.platform = game.platform; imported(game.platform) }
+        case .games, .append:
+            if case .games = purpose, urls.count > 1 && urls.contains(where: { $0.pathExtension.lowercased() == "zip" }) {
+                guard urls.count <= 512 else { store.error = "一次最多选择 512 项"; return }
+                let loose = urls.filter { $0.pathExtension.lowercased() != "zip" }
+                let groups = (loose.isEmpty ? [] : [loose]) + urls.filter { $0.pathExtension.lowercased() == "zip" }.map { [$0] }
+                remaining = groups.map { SelectedDocuments(subset: $0, owner: documents) }
+                advanceBatch()
+                return
+            }
+            let target: Binding<Game>?
+            if case .append(let game) = purpose { target = game } else { target = nil }
+            store.perform("正在识别游戏文件…", operation: {
+                try GameImportPlan(documents: documents, platform: platform, files: store.files)
+            }) { plan in
+                if plan.disks.isEmpty && target == nil { prepareDOS(plan) }
+                else if plan.disks.isEmpty { store.error = "没有找到可追加的磁盘" }
+                else { presentation.show(.naming(plan, target)) }
+            }
         case .dos:
-            guard !urls.isEmpty else { return }; store.perform("正在准备 DOS 目录…", operation: { try store.files.readingSelected(documents.urls) { try store.files.stageDOS($0[0]) } }) { presentation.show(.dos($0)) }
+            guard !urls.isEmpty else { return }; store.perform("正在准备 DOS 目录…", operation: { try documents.read { try store.files.stageDOS($0[0]) } }) { presentation.show(.dos($0)) }
         default:
             store.perform("正在导入资源…", operation: {
-                try store.files.readingSelected(documents.urls) { selected in
+                try documents.read { selected in
                 for url in selected {
                     switch purpose {
                     case .resource(let game):
@@ -300,7 +449,9 @@ struct RootView: View {
                         if url.pathExtension.lowercased() == "zip" {
                             let temporary = store.files.root.appendingPathComponent("resource-import-" + UUID().uuidString); defer { try? fileManager.removeItem(at: temporary) }
                             try checked(NECBridge.extractZip(url.path, target: temporary.path))
-                            for file in try store.files.files(temporary) where ["rom", "fnt", "bmp", "bin", "wav", "sys", "exe"].contains(file.pathExtension.lowercased()) { try store.files.importResource(file, platform: effectivePlatform, game: game) }
+                            for file in try store.files.files(temporary) where ["rom", "fnt", "bmp", "bin", "wav", "sys", "exe"].contains(file.pathExtension.lowercased()) || (effectivePlatform == 98 && LibraryFiles.isBitmapFont(file)) {
+                                try store.files.importResource(file, platform: effectivePlatform, game: game)
+                            }
                         } else { try store.files.importResource(url, platform: effectivePlatform, game: game) }
                     case .soundfont: try store.files.importSoundFont(url)
                     case .template: try store.files.importTemplate(url)

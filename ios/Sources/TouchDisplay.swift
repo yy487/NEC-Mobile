@@ -15,8 +15,11 @@ final class TouchDisplay: NECDisplayView {
     private var hold: DispatchWorkItem?
     private var hoverPoint: CGPoint?
     private var hardwareMouse = false
+    private var zoomStart: CGFloat = 1
+    private var panStart = CGPoint.zero
     init(session: PlayerSession) {
         self.session = session; super.init(frame: .zero)
+        magnification = 1
         isMultipleTouchEnabled = true; isUserInteractionEnabled = true
         session.display = self; session.cancelTouches = { [weak self] in self?.cancelInput() }
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
@@ -41,7 +44,12 @@ final class TouchDisplay: NECDisplayView {
         }
         if points.isEmpty { cancelInput(); began = ProcessInfo.processInfo.systemUptime }
         for touch in touches { let id = ObjectIdentifier(touch), point = touch.location(in: self); points[id] = point; originals[id] = point; if primary == nil { primary = id }; fingers += 1 }
-        if fingers > 1 { hold?.cancel(); if held { NECBridge.key(direction, down: false); held = false }; if dragging { session.gestureButtons = 0; NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons); dragging = false; moved = true } }
+        if fingers > 1 {
+            hold?.cancel()
+            if held { NECBridge.key(direction, down: false); held = false }
+            if dragging { session.gestureButtons = 0; NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons); dragging = false; moved = true }
+            if points.count == 2 { zoomStart = magnification; panStart = pan; originals = points }
+        }
         else if session.mouseMode {
             let item = DispatchWorkItem { [weak self] in
                 guard let self = self, let session = self.session, session.interactive, !self.points.isEmpty, self.fingers == 1, !self.moved else { return }
@@ -57,7 +65,7 @@ final class TouchDisplay: NECDisplayView {
         if hypot(point.x - original.x, point.y - original.y) > 8 { moved = true }
         points[id] = point
         guard id == primary, fingers == 1 else { return }
-        let speed = session.mouseMode ? session.game.input.mouseSpeed : 1
+        let speed = (session.mouseMode ? session.game.input.mouseSpeed : 1) / Double(max(1, magnification))
         let dx = Double(point.x - previous.x) * 640 / max(1, Double(bounds.width)) * speed
         let dy = Double(point.y - previous.y) * 400 / max(1, Double(bounds.height)) * speed
         if session.mouseMode {
@@ -79,6 +87,18 @@ final class TouchDisplay: NECDisplayView {
             NECBridge.mouseX(Int((point.x-old.x)*640/max(1,bounds.width)), y: Int((point.y-old.y)*400/max(1,bounds.height)), buttons: session.mouseButtons | session.gestureButtons); hoverPoint = point; return
         }
         for touch in touches { move(touch) }
+        guard points.count == 2, moved, let a = points.keys.first, let b = points.keys.first(where: { $0 != a }),
+              let p = points[a], let q = points[b], let u = originals[a], let v = originals[b] else { return }
+        let ratio = hypot(p.x - q.x, p.y - q.y) / max(1, hypot(u.x - v.x, u.y - v.y))
+        magnification = min(5, max(1, zoomStart * ratio))
+        func offset(_ now: CGFloat, _ start: CGFloat, _ center: CGFloat, _ previous: CGFloat) -> CGFloat {
+            let limit = center * (magnification - 1)
+            let result = now - center - (start - center - previous) * magnification / zoomStart
+            return max(-limit, min(limit, result))
+        }
+        pan = CGPoint(x: offset((p.x + q.x)/2, (u.x + v.x)/2, bounds.midX, panStart.x),
+                      y: offset((p.y + q.y)/2, (u.y + v.y)/2, bounds.midY, panStart.y))
+        render()
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let session = session else { cancelInput(); return }

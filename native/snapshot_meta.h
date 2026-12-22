@@ -36,11 +36,13 @@ struct SnapshotMeta {
     std::string directory, config;
     std::array<std::string,2> media;
     std::array<uint32_t,2> indices{};
-    bool relocate(const std::string& next) {
+    bool relocate(const std::string& next, const std::string& restoredFrom = {}) {
         if (directory == next) return true;
         const std::string marker = "/NECMobile/pc" + std::to_string(platform) + "/games/";
         auto before = directory.rfind(marker), after = next.rfind(marker);
-        if (before == std::string::npos || after == std::string::npos || directory.substr(before) != next.substr(after)) return false;
+        if (before == std::string::npos || after == std::string::npos) return false;
+        if (directory.substr(before) != next.substr(after) &&
+            (restoredFrom.size() != 36 || directory.substr(before + marker.size()) != restoredFrom)) return false;
         auto path = [&](const std::string& value) {
             return value.compare(0, directory.size() + 1, directory + "/") == 0 ? next + value.substr(directory.size()) : value;
         };

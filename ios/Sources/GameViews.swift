@@ -7,6 +7,7 @@ struct GameDetailView: View {
     let choose: (ImportPurpose, [UTType], Bool) -> Void
     let present: (LibrarySheet) -> Void
     @State private var game: Game
+    @State private var page = 0
     @State private var removal: GameRemoval?
     @Environment(\.presentationMode) private var presentation
     init(store: LibraryStore, initial: Game, choose: @escaping (ImportPurpose, [UTType], Bool) -> Void, present: @escaping (LibrarySheet) -> Void) {
@@ -14,9 +15,51 @@ struct GameDetailView: View {
     }
     var body: some View {
         Form {
+            Picker("游戏管理", selection: $page) {
+                Text("概览").tag(0); Text("磁盘").tag(1); Text("配置").tag(2); Text("资料").tag(3)
+            }.pickerStyle(.segmented)
+            if store.busy { ProgressView(store.progress) }
+            switch page {
+            case 0: overview
+            case 1: disks
+            case 2: settings
+            default: resources
+            }
+        }.navigationTitle("游戏管理").navigationBarTitleDisplayMode(.inline).disabled(store.busy)
+            .onReceive(store.$games) { games in
+                if let latest = games.first(where: { $0.id == game.id }) {
+                    game.playMillis = latest.playMillis; game.played = latest.played
+                    game.compatibility = latest.compatibility; game.lastMachineInfo = latest.lastMachineInfo
+                    game.input = latest.input; game.firmwareRevision = latest.firmwareRevision
+                    game.media = latest.media
+                }
+            }
+            .alert(removalTitle, isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })) {
+                if let target = removal { Button("移除", role: .destructive) { removal = nil; remove(target) } }
+                Button("取消", role: .cancel) { removal = nil }
+            } message: { Text("移除游戏会删除其全部磁盘、存档、截图和配置。移除单张磁盘会删除该盘内的进度。需要保留时，请先在资料中导出游戏备份。") }
+    }
+    @ViewBuilder private var overview: some View {
             Section { VStack(alignment: .leading, spacing: 6) { Text(game.name).font(.title2.bold()); Text("PC-\(game.platform) · \(game.mediaInfo)").font(.caption).foregroundColor(.secondary); Text("累计游玩 \(duration(game.playMillis))").font(.caption).foregroundColor(.secondary) } }
+            Section {
+                if StateStore(store.files.directory(game)).hasAuto() {
+                    Button("继续游戏") { store.start(game, slot: 0) }
+                }
+                Button("重新启动") { store.save(game) { game = $0; store.start($0) } }
+                Button(game.favorite == true ? "取消收藏" : "收藏游戏") {
+                    game.favorite = game.favorite != true
+                    store.save(game) { game = $0 }
+                }
+                if !game.startupHint.isEmpty { Text(game.startupHint).font(.caption).foregroundColor(game.startupReady == false ? .orange : .secondary) }
+                if game.startupReady == false { Button("检查启动环境与盘位") { page = 1 } }
+            }
+            GameSlotList(store: store, game: game)
+    }
+    @ViewBuilder private var settings: some View {
             Section("游戏配置") {
                 TextField("显示名称", text: $game.name).accessibilityIdentifier("game.name")
+                Toggle("收藏", isOn: Binding(get: { game.favorite == true }, set: { game.favorite = $0 }))
+                TextField("分类（可选）", text: Binding(get: { game.category ?? "" }, set: { game.category = String($0.prefix(32)) }))
                 if game.platform == 88 { Picker("机器模式", selection: $game.mode) { ForEach(Array(store.files.schema.modes.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) } } }
                 else if let option = options.first(where: { $0.key == "np2kai_model" }) { OptionControl(option: option, game: $game) }
                 Toggle("静音", isOn: Binding(get: { game.options["output_volume"] == "0" }, set: { game.options["output_volume"] = $0 ? "0" : "100" }))
@@ -24,14 +67,33 @@ struct GameDetailView: View {
                 Button { store.save(game) { game = $0; store.start($0) } } label: { Label("启动", systemImage: "play.fill") }
             }
             Section("启动与机器") {
-                NavigationLink(game.platform == 98 ? "启动环境与盘位" : "默认盘位") { BootView(store: store, game: $game) }
                 NavigationLink("完整机器设置") { MachineSettingsView(store: store, game: $game) }
+                NavigationLink("本游戏工具球") { ToolRingEditor(store: store, game: game) { game.input.toolRing = $0 } }
                 if game.platform == 98 { NavigationLink("字库设置 · FREECG98.BMP") { FontsView(store: store, game: $game, choose: choose) } }
             }
+    }
+    @ViewBuilder private var disks: some View {
+            Section {
+                NavigationLink(game.platform == 98 ? "启动环境与盘位" : "默认盘位") { BootView(store: store, game: $game) }
+                if game.platform == 98 { NavigationLink("启动诊断") { BootDiagnostics(store: store, game: $game) } }
+                Text("A · \(game.label(game.floppyA))\nB · \(game.label(game.floppyB))" + (game.platform == 98 ? "\n硬盘 · " + game.label(game.hardDisk) : "")).font(.caption)
+            }
             Section("关联镜像") {
+                Menu("追加磁盘 / 补齐缺盘") {
+                    Button("选择磁盘镜像") { choose(.append($game), [.data], true) }
+                    Button("从文件夹补齐") { choose(.append($game), [.folder], false) }
+                    Button("从 ZIP 补齐") { choose(.append($game), [.zip], false) }
+                    Button("从本机目录补齐") { choose(.append($game), [], false) }
+                }
                 ForEach(game.media) { disk in
                     HStack { VStack(alignment: .leading) { Text(disk.name); if disk.titles.count > 1 { Text("含 \(disk.titles.count) 张内嵌盘").font(.caption).foregroundColor(.secondary) } }; Spacer()
-                        Menu { Button("导出磁盘副本") { present(.share(store.files.mediaURL(game, disk))) }; Button("移除文件", role: .destructive) { removal = .disk(disk) } } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                        Menu {
+                            Button("导出磁盘副本") {
+                                let value = game
+                                store.perform("正在导出普通镜像…", operation: { try store.files.exportDisk(disk, game: value) }) { present(.export($0)) }
+                            }
+                            Button("移除文件", role: .destructive) { removal = .disk(disk) }
+                        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                     }
                 }
                 if game.platform == 98 {
@@ -39,17 +101,19 @@ struct GameDetailView: View {
                     Button("添加 DOS 维护工具盘") { modify { game in _ = try store.files.addTools(&game) } }
                 }
             }
+    }
+    private var resources: some View {
             Section("游戏资源与维护") {
+                Button("导出游戏备份") {
+                    let current = game
+                    store.perform("正在备份游戏…", operation: { try store.files.backup(current) }) { present(.export($0)) }
+                }
+                NavigationLink("截图相册") { GameAlbum(store: store, game: game, present: present) }
                 Button("导入本游戏固件 / 字库") { choose(.resource(game), [.data, .zip], true) }
                 Button("修复磁盘名称编码") { present(.repair($game)) }
                 if !game.lastMachineInfo.isEmpty { Text(game.lastMachineInfo).font(.caption).textSelection(.enabled) }
                 Button("移除游戏", role: .destructive) { removal = .game }
             }
-        }.navigationTitle("游戏管理").navigationBarTitleDisplayMode(.inline).disabled(store.busy)
-            .alert(removalTitle, isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })) {
-                if let target = removal { Button("移除", role: .destructive) { removal = nil; remove(target) } }
-                Button("取消", role: .cancel) { removal = nil }
-            } message: { Text("将删除所选游戏或磁盘副本中的进度，需要保留的游戏内存档可先导出磁盘。") }
     }
     private var removalTitle: String { if case .disk(_)? = removal { return "移除磁盘副本？" }; return "移除游戏？" }
     private func remove(_ target: GameRemoval) {
@@ -120,35 +184,74 @@ struct BootView: View {
     @Binding var game: Game
     @State private var programs: [String] = []
     @State private var templates: [(String, String, URL)] = []
+    private var startupDisks: [DiskImage] {
+        if game.startupPolicy == "installed" { return game.media.filter { $0.role == "installer" } }
+        return game.media.filter { $0.role.isEmpty && (game.startupPolicy != "install" || !$0.hard) }
+    }
+    private var policy: Binding<String> {
+        Binding(get: { game.startupPolicy ?? "auto" }, set: {
+            game.startupPolicy = $0
+            game.startupSource = ""; game.startupEntry = ""
+            loadPrograms()
+        })
+    }
     var body: some View {
         Form {
             Section("默认盘位") {
                 DrivePicker(title: "软驱 A", media: game.media.filter { !$0.hard }, selected: $game.floppyA)
                 DrivePicker(title: "软驱 B", media: game.media.filter { !$0.hard }, selected: $game.floppyB)
+                Picker("用户盘快捷项", selection: $game.userDisk) {
+                    Text("自动").tag(nil as String?)
+                    ForEach(game.media.filter { !$0.hard }) { disk in Text(disk.name).tag(Optional(disk.file)) }
+                }
                 if game.platform == 98 { DrivePicker(title: "硬盘槽", media: game.media.filter(\.hard), selected: $game.hardDisk) }
                 Picker("引导设备", selection: $game.bootDevice) { Text("自动").tag("auto"); Text("软驱 A").tag("floppy"); if game.platform == 98 { Text("硬盘").tag("hdd") } }
                 Text("A、B 为模拟软驱槽，DOS 盘符由游戏系统分配。").font(.caption).foregroundColor(.secondary)
             }
             if game.platform == 98 {
                 Section("准备启动环境") {
-                    Picker("系统盘", selection: $game.startupTemplate) { Text("默认 FreeDOS(98)").tag(""); ForEach(templates, id: \.0) { Text($0.1).tag($0.0) } }
-                    Picker("游戏数据盘", selection: $game.startupSource) { Text("自动选择").tag(""); ForEach(game.media.filter { $0.role.isEmpty }) { Text($0.name).tag($0.file) } }.onChange(of: game.startupSource) { _ in loadPrograms() }
+                    Picker("启动方式", selection: policy) {
+                        Text("自动准备").tag("auto"); Text("使用现有盘位").tag("existing")
+                        Text("指定系统盘").tag("dos"); Text("手动安装到新硬盘").tag("install")
+                        Text("启动已安装程序").tag("installed")
+                    }
+                    if policy.wrappedValue == "install" {
+                        Text("选第一张安装软盘和安装程序。启动后向 A: 硬盘安装，B: 是第一软驱。完成后退出，再选“启动已安装程序”。").font(.caption)
+                    }
+                    if policy.wrappedValue == "installed" { Text("指定安装目标和游戏入口。将建立新副本，保留安装目标中的进度。").font(.caption) }
+                    if ["auto","dos"].contains(policy.wrappedValue) {
+                        Picker("系统盘", selection: $game.startupTemplate) { Text("默认 FreeDOS(98)").tag(""); ForEach(templates.filter { $0.0 != "builtin" }, id: \.0) { Text($0.1).tag($0.0) } }
+                        Picker("辅助分区", selection: Binding(get: { game.auxiliaryDrive ?? "auto" }, set: { game.auxiliaryDrive = $0 })) {
+                            Text("自动").tag("auto"); Text("提供可读 B 盘").tag("on"); Text("不添加").tag("off")
+                        }
+                        Picker("DOS 内存驱动", selection: $game.startupMemory) { Text("无").tag("none"); Text("XMS · 自备驱动").tag("xms"); Text("XMS + EMS · 自备驱动").tag("ems") }
+                    }
+                    if policy.wrappedValue != "existing" {
+                    Picker("游戏数据盘", selection: $game.startupSource) { Text("自动选择").tag(""); ForEach(startupDisks) { Text($0.name).tag($0.file) } }.onChange(of: game.startupSource) { _ in game.startupEntry = ""; loadPrograms() }
                     if !programs.isEmpty { Picker("启动文件", selection: $game.startupEntry) { Text("自动选择").tag(""); ForEach(programs, id: \.self) { Text($0).tag($0) } } }
                     TextField("启动路径，也可留空自动选择", text: $game.startupEntry).autocapitalization(.none)
-                    Picker("DOS 内存驱动", selection: $game.startupMemory) { Text("无").tag("none"); Text("XMS · 自备驱动").tag("xms"); Text("XMS + EMS · 自备驱动").tag("ems") }
+                    }
                     Button("准备启动环境") {
                         let current = game
                         store.perform("正在准备启动环境…", operation: { var prepared = current; let entry = prepared.startupEntry, source = prepared.startupSource; try store.files.prepareBoot(&prepared, entry: entry, source: source); try store.files.save(prepared); return prepared }) { game = $0 }
                     }
                     if !game.startupHint.isEmpty { Text(game.startupHint).font(.caption).foregroundColor(.secondary) }
+                    NavigationLink("启动诊断") { BootDiagnostics(store: store, game: $game) }
                 }
             }
-            Button("保存盘位") { let current = game; store.perform("正在保存盘位…", operation: { try store.files.validate(current); return try store.files.saveEdits(current) }) { game = $0 } }
+            Button("保存盘位") { var current = game; current.startupReady = true; store.perform("正在保存盘位…", operation: { try store.files.validate(current); return try store.files.saveEdits(current) }) { game = $0 } }
         }.navigationTitle("启动环境与盘位").disabled(store.busy)
+            .toolbar { Button("启动") {
+                let current = game
+                store.perform("正在保存盘位…", operation: {
+                    var value = current; try store.files.validate(value); value.startupReady = true
+                    return try store.files.saveEdits(value)
+                }) { game = $0; store.start($0) }
+            } }
             .onAppear { store.queue.async { do { let values = try store.files.bootTemplates(); DispatchQueue.main.async { templates = values } } catch { DispatchQueue.main.async { store.error = error.localizedDescription } } }; loadPrograms() }
     }
     private func loadPrograms() {
-        let selected = game.disk(DiskRef(file: game.startupSource)) ?? game.media.first { $0.role.isEmpty }
+        let selected = game.disk(DiskRef(file: game.startupSource)) ?? startupDisks.first
         guard let disk = selected else { programs = []; return }
         let current = game; store.queue.async { let result = store.files.diskInfo(store.files.mediaURL(current, disk))["programs"] as? [String] ?? []; DispatchQueue.main.async { programs = result } }
     }
@@ -163,7 +266,7 @@ struct FontsView: View {
             Picker("本游戏字库", selection: $game.font) { Text("自动按来源选择").tag(""); ForEach(fonts) { Text($0.name).tag($0.id) } }
             Button("保存选择") { store.save(game) { game = $0 } }
             Button("导入本游戏字库") { choose(.resource(game), [.data], false) }
-            Text("支持 FREECG98.BMP、FONT.BMP 和 FONT.ROM。BMP 需为 2048×2048、1 位未压缩格式。").font(.caption).foregroundColor(.secondary)
+            Text("支持 FONT.ROM 和任意文件名的 2048×2048、1 位未压缩 BMP 字库。").font(.caption).foregroundColor(.secondary)
         }.navigationTitle("字库设置").onAppear { fonts = (try? store.files.fonts(game)) ?? [] }.onReceive(store.$games) { _ in fonts = (try? store.files.fonts(game)) ?? [] }
     }
 }
@@ -185,6 +288,7 @@ struct DOSWizard: View {
     @ObservedObject var store: LibraryStore
     let draft: DosDraft
     let imported: () -> Void
+    var cancelled: (() -> Void)? = nil
     @State private var initialized = false
     @State private var templates: [DosTemplate] = []
     @State private var templateID = "builtin"
@@ -217,7 +321,7 @@ struct DOSWizard: View {
                 }.accessibilityIdentifier("dos.commit").disabled(selected == nil || entry.isEmpty || (manualName && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)))
             }.disabled(store.busy)
             if store.busy { ProgressView(store.progress) }
-        }.navigationTitle("DOS 目录导入").toolbar { Button("取消") { presentation.wrappedValue.dismiss() }.disabled(store.busy) } }
+        }.navigationTitle("DOS 目录导入").toolbar { Button("取消") { cancelled?(); presentation.wrappedValue.dismiss() }.disabled(store.busy) } }.navigationViewStyle(.stack)
             .onAppear {
                 guard !initialized else { return }; initialized = true
                 name = draft.name; entry = draft.programs.first ?? ""; working = (entry as NSString).deletingLastPathComponent

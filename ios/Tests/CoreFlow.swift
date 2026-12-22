@@ -91,8 +91,27 @@ enum IOSSmoke {
                 try await wait("保存并退出") { store.player == nil || session.error != nil }; try checked(session.error ?? "")
                 let saved = try await files(store) { try store.files.find(game.id, platform: platform) }
                 guard saved.playMillis > 0 else { throw NECError(message: "游玩时长没有保存") }
+                let resumed = try await files(store) { () throws -> Game in
+                    let disk = saved.media[0]
+                    let current = store.files.mediaURL(saved, disk)
+                    let states = StateStore(store.files.directory(saved))
+                    guard DiskStorage.packed(current), !states.history(StateStore.undo).isEmpty else {
+                        throw NECError(message: "未生成 NECZ 或读档前保护点")
+                    }
+                    if platform == 88 { return saved }
+                    let export = try store.files.exportDisk(disk, game: saved)
+                    guard !DiskStorage.packed(export.file), byteSize(export.file) == (try DiskStorage.size(current)) else {
+                        throw NECError(message: "导出镜像容量不匹配")
+                    }
+                    let backup = try store.files.backup(saved)
+                    let restored = try withExtendedLifetime(backup) { try store.files.restoreBackup(backup.file) }
+                    guard restored.id != saved.id, StateStore(store.files.directory(restored)).hasAuto() else {
+                        throw NECError(message: "还原未生成独立游戏和会话")
+                    }
+                    return restored
+                }
                 try await Task.sleep(nanoseconds: 800_000_000)
-                store.start(saved, slot: 0)
+                store.start(resumed, slot: 0)
                 guard let reopened = store.player else { throw NECError(message: "未重新创建会话") }
                 try await wait("继续上次游戏") { reopened.ready || reopened.error != nil }; try checked(reopened.error ?? "")
                 reopened.panel = .states
@@ -119,7 +138,8 @@ enum IOSSmoke {
                     guard NECBridge.disk(0) == path(saved.floppyA) else { throw NECError(message: "目录移动后存档磁盘路径错误") }
                     NECBridge.pause(false); Thread.sleep(forTimeInterval: 0.3)
                 }
-                results.append("PC-\(platform): import, rendered UI, quick/manual state, eject/mount, background save, playtime and resume passed")
+                results.append("PC-\(platform): import, NECZ, rendered UI, quick/manual state, undo point, eject/mount, background save, playtime and resume passed")
+                if platform == 98 { results.append("PC-98: logical export and resume from independent game backup passed") }
                 results.append("PC-\(platform): saved session restored after moving the data directory")
                 try await files(store) {
                     let revision = UUID().uuidString

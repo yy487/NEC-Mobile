@@ -1,5 +1,34 @@
 import SwiftUI
 
+struct HistoryView: View {
+    @ObservedObject var session: PlayerSession
+    private var states: StateStore { StateStore(session.store.files.directory(session.game)) }
+    var body: some View {
+        Form {
+            Toggle("每 10 秒记录一次倒带", isOn: Binding(get: { session.rewindEnabled }, set: session.setRewind))
+            Text("保留六个倒带点和三次读档前进度。恢复机器状态不会撤销磁盘写入。").font(.caption)
+            history("撤销读档", StateStore.undo)
+            history("倒带", StateStore.rewind)
+        }.navigationTitle("撤销读档 / 倒带").disabled(session.recording || session.busy)
+    }
+    private func history(_ title: String, _ group: [Int]) -> some View {
+        let entries = states.history(group)
+        return Section(title) {
+            if entries.isEmpty { Text("暂无记录").foregroundColor(.secondary) }
+            ForEach(entries, id: \.0) { slot, pointer in
+                Button { session.state(slot, load: true) } label: {
+                    HStack {
+                        if let path = try? states.folder(slot), let image = UIImage(contentsOfFile: path.appendingPathComponent("preview.png").path) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(width: 92, height: 64)
+                        }
+                        Text(pointer.date.formatted(date: .numeric, time: .standard))
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct StateSlotsView: View {
     @ObservedObject var session: PlayerSession
     @EnvironmentObject private var library: LibraryStore
@@ -40,7 +69,12 @@ struct StateSlotsView: View {
                 ScrollView {LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {
                     ForEach(StateStore.slots.filter{$0 != 8 || fileManager.fileExists(atPath:slots.pointer(8).path)},id:\.self) { slot in
                         Button {selected=slot;editing=false} label:{
-                            Text(slots.label(slot)).font(.caption).frame(maxWidth:.infinity,minHeight:64).padding(6).background(necSurface).cornerRadius(12)
+                            VStack {
+                                if let folder = try? slots.folder(slot), let picture = UIImage(contentsOfFile: folder.appendingPathComponent("preview.png").path) {
+                                    Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 100).accessibilityHidden(true)
+                                }
+                                Text(slots.label(slot)).font(.caption)
+                            }.frame(maxWidth:.infinity,minHeight:64).padding(6).background(necSurface).cornerRadius(12)
                         }.accessibilityIdentifier("state.slot.\(slot)")
                     }
                 }.padding()}
@@ -64,8 +98,17 @@ struct RuntimeDisksView: View {
     }
     var body: some View {
         Form {
-            ForEach(0..<2) { drive in
+            if session.focusedDrive != nil { Button("显示两台软驱") { session.focusedDrive = nil } }
+            ForEach(session.focusedDrive.map { [$0] } ?? [0, 1], id: \.self) { drive in
                 Section("软驱 \(drive == 0 ? "A" : "B") · \(mounted(drive))") {
+                    if let user = session.userDisk {
+                        Button("装入用户盘 · \(session.game.label(user))") { session.mount(drive, ref: user) }
+                            .disabled(session.mountedDisk(1-drive) == user)
+                    }
+                    if let previous = session.previousDisks[drive], session.game.disk(previous) != nil {
+                        Button("换回上一张 · \(session.game.label(previous))") { session.mount(drive, ref: previous) }
+                            .disabled(session.mountedDisk(1 - drive) == previous)
+                    }
                     Button("取出当前盘") { session.mount(drive, ref: nil) }.disabled(NECBridge.disk(drive).isEmpty)
                     ForEach(session.game.media.filter { !$0.hard }) { disk in
                         ForEach(disk.titles.indices, id: \.self) { index in

@@ -3,7 +3,7 @@ import Combine
 import UIKit
 import AVFoundation
 
-enum PlayerPanel: String, Identifiable { case menu, states, disks, input, keyboard, sound, display; var id: String { rawValue } }
+enum PlayerPanel: String, Identifiable { case menu, states, history, disks, input, keyboard, sound, display, memory, diagnostics, tools; var id: String { rawValue } }
 final class PlayerSession: ObservableObject, Identifiable {
     let id = UUID()
     unowned let store: LibraryStore
@@ -21,6 +21,22 @@ final class PlayerSession: ObservableObject, Identifiable {
     @Published var elapsed: Int64 = 0
     @Published var machineInfo = ""
     @Published var mouseSuggested = false
+    @Published private(set) var previousDisks: [Int: DiskRef] = [:]
+    @Published var focusedDrive: Int?
+    private var lastDrive = 1
+    var userDisk: DiskRef? {
+        let item = game.media.first { $0.file == game.userDisk && !$0.hard } ?? game.media.first { $0.role == "save" }
+        return item.map { DiskRef(file: $0.file) }
+    }
+    func changeUserDisk() {
+        if let disk = userDisk { mount(1, ref: disk) }
+        else { focusedDrive = 1; panel = .disks }
+    }
+    func previousDisk() {
+        let drive = previousDisks[lastDrive] != nil ? lastDrive : 1 - lastDrive
+        if let ref = previousDisks[drive] { mount(drive, ref: ref) }
+        else { focusedDrive = nil; panel = .disks }
+    }
     @Published var modifiers = Set<Int>()
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -35,6 +51,11 @@ final class PlayerSession: ObservableObject, Identifiable {
     private var runningSince: TimeInterval?
     private var accumulated: TimeInterval = 0
     private var lastCheckpoint: TimeInterval = 0
+    private var rewindAt: Int64 = 10_000
+    @Published private(set) var recording = false
+    @Published var rewindEnabled = false
+    @Published var memoryBusy = false
+    func memoryChanged() { revision += 1 }
     private let playSession = UUID().uuidString
     var cancelTouches: (() -> Void)?
     weak var display: NECDisplayView?
@@ -55,6 +76,7 @@ final class PlayerSession: ObservableObject, Identifiable {
     var interactive: Bool { ready && !appliedPause && !busy && !closing }
     init(store: LibraryStore, game: Game, restoreSlot: Int?) {
         self.store = store; self.game = game; restoredSlot = restoreSlot
+        rewindEnabled = UserDefaults.standard.bool(forKey: "rewind." + game.id)
     }
     deinit { timer?.invalidate(); observers.forEach { NotificationCenter.default.removeObserver($0) } }
     func begin() {
@@ -80,6 +102,7 @@ final class PlayerSession: ObservableObject, Identifiable {
         open(game, slot: restoredSlot)
     }
     private func open(_ original: Game, slot: Int?) {
+        previousDisks.removeAll()
         busy = true; ready = false; applyPause()
         store.queue.async {
             do {
@@ -121,9 +144,34 @@ final class PlayerSession: ObservableObject, Identifiable {
     }
     private func tick() {
         guard !closing else { return }; updateTime(interactive)
-        mouseSuggested = !mouseMode && game.input.mode == "auto" && game.input.preset.isEmpty && suggestedPreset == nil && NECBridge.mouseActive()
+        mouseSuggested = !mouseMode && game.input.mode == "auto" && game.input.preset.isEmpty && suggestedPreset == nil && (game.mouseSuggestion == true || NECBridge.mouseActive())
         let warning = NECBridge.takeWarning(); if !warning.isEmpty { message = warning == "Sound BIOS ROM missing" ? "需要声卡 BIOS 的游戏请导入 sound86.rom 或 sound.rom" : warning }
         if ProcessInfo.processInfo.systemUptime - lastCheckpoint >= 60 { lastCheckpoint = ProcessInfo.processInfo.systemUptime; checkpoint() }
+        if interactive && rewindEnabled && !recording && elapsed >= rewindAt {
+            rewindAt = elapsed + 10_000
+            recording = true
+            let game = game, preview = display?.snapshotPNG()
+            store.queue.async {
+                let result = Result { try StateStore(self.store.files.directory(game)).checkpoint(preview: preview) }
+                DispatchQueue.main.async {
+                    self.recording = false
+                    if case .failure(let issue) = result {
+                        self.rewindEnabled = false
+                        self.message = "倒带已暂停。\(issue.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+    func setRewind(_ enabled: Bool) {
+        rewindEnabled = enabled
+        rewindAt = elapsed + 10_000
+        UserDefaults.standard.set(enabled, forKey: "rewind." + game.id)
+    }
+    func restoreLatest(_ group: [Int]) {
+        guard !recording else { message = "正在记录倒带，请稍候"; return }
+        if let item = StateStore(store.files.directory(game)).history(group).first { state(item.0, load: true) }
+        else { panel = .history }
     }
     private func checkpoint() {
         let time = elapsed, game = game, session = playSession
@@ -143,7 +191,7 @@ final class PlayerSession: ObservableObject, Identifiable {
     }
     func saveAutomatic() {
         guard ready && everRunning && !closing && !autoSaving else { return }; checkpoint(); autoSaving = true; applyPause()
-        let game = game, revision = revision
+        let game = game, revision = revision, preview = display?.snapshotPNG()
         var task = UIBackgroundTaskIdentifier.invalid
         func endTime() {
             guard task != .invalid else {return}
@@ -153,7 +201,7 @@ final class PlayerSession: ObservableObject, Identifiable {
         store.queue.async {
             var message: String?
             if self.savedRevision != revision {
-                do { try StateStore(self.store.files.directory(game)).save(0); self.savedRevision = revision }
+                do { try StateStore(self.store.files.directory(game)).save(0, preview: preview); self.savedRevision = revision }
                 catch { message = error.localizedDescription }
             }
             DispatchQueue.main.async { self.autoSaving = false; endTime(); if let message = message { self.error = "自动存档未完成：\(message)" }; self.applyPause() }
@@ -161,15 +209,16 @@ final class PlayerSession: ObservableObject, Identifiable {
     }
     func state(_ slot: Int, load: Bool) {
         guard ready && !busy && !closing else { return }; busy = true; panel = nil; message = load ? "正在读取…" : "正在保存…"; applyPause()
-        let game = game
+        let game = game, preview = display?.snapshotPNG()
         store.queue.async {
             do {
-                let slots = StateStore(self.store.files.directory(game)); if load { try slots.load(slot) } else { try slots.save(slot) }
-                DispatchQueue.main.async { if load { self.revision += 1 }; self.busy = false; self.message = (load ? "已读取 · " : "已保存 · ") + StateStore.title(slot); self.applyPause() }
+                let slots = StateStore(self.store.files.directory(game))
+                if load { try slots.loadWithUndo(slot, preview: preview) } else { try slots.save(slot, preview: preview) }
+                DispatchQueue.main.async { if load { self.revision += 1; self.previousDisks.removeAll() }; self.busy = false; self.message = (load ? "已读取 · " : "已保存 · ") + StateStore.title(slot); self.applyPause() }
             } catch is StateNeedsRestart {
                 do {
                     _ = try self.store.files.restored(game,slot:slot)
-                    try StateStore(self.store.files.directory(game)).save(slot == 0 ? 8 : 0)
+                    try StateStore(self.store.files.directory(game)).save(slot == 0 ? 8 : 0, preview: preview)
                     NECBridge.stop(); DispatchQueue.main.async { self.ready = false; self.open(game, slot: slot) }
                 } catch { DispatchQueue.main.async { self.busy=false; self.error=error.localizedDescription; self.applyPause() } }
             } catch { DispatchQueue.main.async { self.busy = false; self.error = error.localizedDescription; self.applyPause() } }
@@ -178,20 +227,54 @@ final class PlayerSession: ObservableObject, Identifiable {
     func removeState(_ slot: Int) {
         let game = game; store.perform("正在删除存档…", operation: { try StateStore(self.store.files.directory(game)).remove(slot) }) { _ in self.objectWillChange.send() }
     }
+    func mountedDisk(_ drive: Int) -> DiskRef? {
+        let path = NECBridge.disk(drive)
+        guard !path.isEmpty else { return nil }
+        return DiskRef(file: (path as NSString).lastPathComponent, index: NECBridge.diskIndex(drive))
+    }
     func mount(_ drive: Int, ref: DiskRef?) {
-        guard !busy && ready else { return }; busy = true; applyPause(); let game = game
+        guard !busy && ready && !closing, drive == 0 || drive == 1 else { return }
+        let previous = mountedDisk(drive)
+        if let ref = ref, mountedDisk(1 - drive) == ref { error = "这张盘已在另一台软驱中"; return }
+        busy = true; applyPause(); let game = game
         store.queue.async {
-            do { try checked(NECBridge.mount(drive, path: try self.store.files.path(game, ref), index: ref?.index ?? 0)); DispatchQueue.main.async { self.revision += 1; self.busy = false; self.message = ref == nil ? "磁盘已取出" : "磁盘已装入"; self.applyPause() } }
+            do {
+                try checked(NECBridge.mount(drive, path: try self.store.files.path(game, ref), index: ref?.index ?? 0))
+                DispatchQueue.main.async {
+                    if let previous = previous, previous != ref { self.previousDisks[drive] = previous }
+                    else if self.previousDisks[drive] == ref { self.previousDisks[drive] = nil }
+                    self.lastDrive = drive
+                    self.revision += 1; self.busy = false; self.message = ref == nil ? "磁盘已取出" : "磁盘已装入"; self.applyPause()
+                }
+            }
             catch { DispatchQueue.main.async { self.busy = false; self.error = error.localizedDescription; self.applyPause() } }
         }
     }
     func reset() { revision += 1; NECBridge.reset() }
+    var speed: Int {
+        game.options["host_fullspeed"] == "ON" ? 0 : (Int(game.options["host_speed"] ?? "100") ?? 100)
+    }
+    func changeSpeed(_ percent: Int) {
+        let unlimited = percent == 0 ? "ON" : "OFF"
+        let value = percent == 0 ? (game.options["host_speed"] ?? "100") : String(percent)
+        game.options["host_fullspeed"] = unlimited
+        game.options["host_speed"] = value
+        NECBridge.speed(percent)
+        let current = game
+        store.perform("正在保存速度…", operation: {
+            try self.store.files.update(current.id, platform: current.platform) {
+                $0.options["host_fullspeed"] = unlimited
+                $0.options["host_speed"] = value
+            }
+        })
+    }
     func clickMouse(_ mask: Int) { NECBridge.mouseX(0, y: 0, buttons: mouseButtons | gestureButtons | mask); NECBridge.mouseX(0, y: 0, buttons: mouseButtons | gestureButtons) }
     func stop(save: Bool = true) {
         guard !closing else { return }; closing = true; applyPause(); timer?.invalidate(); checkpoint(); let game = game, revision = revision, running = ready && everRunning
+        let preview = save && running ? display?.snapshotPNG() : nil
         store.queue.async {
             do {
-                if save && running && self.savedRevision != revision { try StateStore(self.store.files.directory(game)).save(0); self.savedRevision = revision }
+                if save && running && self.savedRevision != revision { try StateStore(self.store.files.directory(game)).save(0, preview: preview); self.savedRevision = revision }
                 NECBridge.stop()
                 DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false; if self.store.player?.id == self.id { self.store.player = nil }; self.store.reload() }
             } catch { DispatchQueue.main.async { self.closing = false; self.userPaused = true; self.error = "退出保存未完成：\(error.localizedDescription)"; self.timer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.tick() }; self.applyPause() } }

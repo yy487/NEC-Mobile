@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [imports, nfd, player]
+        group: [imports, nfd, player, ipad]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5

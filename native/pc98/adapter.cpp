@@ -2,6 +2,7 @@
 #include "../machine_config.h"
 #include "../snapshot_meta.h"
 #include "libretro.h"
+#include "media_vfs.h"
 #include <dlfcn.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -81,6 +82,8 @@ static void definitions(const retro_core_option_v2_definition* list) {
 }
 static bool environment(unsigned command, void* data) {
     switch (command) {
+    case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:
+        return provideVfs(static_cast<retro_vfs_interface_info*>(data));
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY:
         *static_cast<const char**>(data) = systemDirectory.c_str(); return true;
@@ -260,6 +263,9 @@ static bool openCore(const char* directory, const char* disk, const char* second
 #define LOAD(name) p_##name = reinterpret_cast<decltype(p_##name)>(dlsym(library, #name)); if (!p_##name) { closeCore(); return false; }
     RETRO_FUNCTIONS(LOAD)
 #undef LOAD
+    using AttachTrace = void(*)(decltype(NecHost::dosFile));
+    auto attach = reinterpret_cast<AttachTrace>(dlsym(library,"necmobile_dos_sink"));
+    if (attach) attach(host.dosFile);
     setFloppy = reinterpret_cast<decltype(setFloppy)>(dlsym(library, "necmobile_set_floppy"));
     if (!setFloppy) { host.message("This PC-98 core lacks real floppy control"); closeCore(); return false; }
     saveMachine = reinterpret_cast<decltype(saveMachine)>(dlsym(library,"necmobile_save_state"));
@@ -387,7 +393,8 @@ static bool loadState(const char* path) {
 static size_t memory(NecMemoryRegion* regions, size_t capacity) {
     return memoryRegions ? memoryRegions(regions, capacity) : 0;
 }
-extern "C" const NecCore* nec_core() {
-    static const NecCore api{"NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory};
+extern "C" const NecCore* nec_core_v1() {
+    static const NecCore api{NEC_CORE_ABI, sizeof(NecCore), 98, NEC_HARD_DISK | NEC_VERIFY_FLOPPY,
+        "NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory};
     return &api;
 }

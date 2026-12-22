@@ -35,26 +35,64 @@ extension LibraryFiles {
         }
         return result
     }
-    func prepareBoot(_ game: inout Game, entry: String, source: String) throws {
+    func prepareBoot(_ game: inout Game, entry: String, source: String, inventory existing: DiskInventory? = nil) throws {
         guard game.platform == 98 else { return }
-        if source.isEmpty {
-            for ref in [game.hardDisk, game.floppyA] {
-                if let disk = game.disk(ref), disk.role != "boot" {
-                    let info = diskInfo(mediaURL(game, disk))
-                    if ["ready", "custom"].contains(info["boot"] as? String ?? "") { game.startupHint = "使用游戏配套启动环境"; return }
+        let inventory = existing ?? DiskInventory(game: game, files: self)
+        inventory.apply(to: &game)
+        let policy = game.startupPolicy ?? "auto"
+        if policy == "existing" {
+            try validate(game); game.startupHint = "使用现有盘位"; game.startupReady = true
+            return
+        }
+        if policy == "install" || policy == "installed" {
+            try prepareInstaller(&game, inventory: inventory, run: policy == "installed", source: source, entry: entry)
+            return
+        }
+        let disks = inventory.sources
+        let auxiliary = game.auxiliaryDrive ?? "auto"
+        let allowHard = game.startupMemory == "none" && (game.startupTemplate.isEmpty || game.startupTemplate == "builtin")
+        if auxiliary == "on" {
+            guard allowHard, disks.count == 1, disks[0].disk.hard else { throw NECError(message: "辅助盘需要一个可重建的硬盘和默认 FreeDOS 环境") }
+            if disks[0].boot == "ready" {
+                guard disks[0].info["system"] as? String == "freedos", disks[0].partitions == 1 else {
+                    throw NECError(message: "只能扩展单分区 FreeDOS 硬盘副本")
                 }
+                try installDisks(&game, images: disks, entry: "FreeDOS", auxiliary: true, extendOnly: true)
+                return
             }
         }
-        var selected: DiskImage?
-        var programs: [String] = []
-        for disk in game.media where disk.role.isEmpty && (source.isEmpty || disk.file == source) {
-            let info = diskInfo(mediaURL(game, disk)), found = info["programs"] as? [String] ?? []
-            if !source.isEmpty || info["boot"] as? String == "missing-dos" || (!found.isEmpty && info["supported"] as? Bool == true) { selected = disk; programs = found; break }
+        if policy == "auto" && source.isEmpty && entry.isEmpty && auxiliary != "on" && allowHard {
+            let current = game.bootDevice == "hdd" ? game.hardDisk : game.floppyA
+            if let boot = disks.first(where: { $0.bootable && $0.disk.file == current?.file }) ?? disks.first(where: \.bootable) {
+                if boot.disk.hard { game.hardDisk = DiskRef(file: boot.disk.file); game.bootDevice = "hdd" }
+                else {
+                    game.floppyA = DiskRef(file: boot.disk.file); game.floppyB = inventory.second(boot)
+                    game.bootDevice = "floppy"
+                }
+                game.startupReady = true; game.startupHint = "使用游戏配套启动环境 · " + boot.disk.name
+                return
+            }
         }
-        guard let data = selected, !programs.isEmpty else { throw NECError(message: "请在启动环境中选择游戏数据盘和入口") }
-        let preferred = programs.first { $0.uppercased() == "AUTOEXEC.BAT" } ?? (programs.count == 1 ? programs.first : nil)
-        let requested = entry.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
-        guard let command = requested.isEmpty ? preferred : programs.first(where: { $0.caseInsensitiveCompare(requested) == .orderedSame }) else { throw NECError(message: "有多个启动文件，请选择入口后准备启动环境") }
+        if disks.contains(where: { $0.paths.contains(where: { $0.range(of: #"^TBS[0-9]{2}\.INS$"#, options: .regularExpression) != nil }) }) {
+            guard allowHard else { throw NECError(message: "请使用默认 FreeDOS 安装或手动安装到新硬盘") }
+            try installTBS(&game, disks: disks)
+            return
+        }
+        let plan = try DOSLaunch.select(from: disks, source: source, entry: entry)
+        let data = plan.disk.disk, command = plan.entry
+        if plan.crossDisk || plan.root != nil {
+            guard allowHard else { throw NECError(message: "该盘组需使用默认 FreeDOS 内存环境建立独立硬盘") }
+        }
+        if plan.crossDisk {
+            guard disks.allSatisfy({ $0.supported && !$0.inferred && !$0.bootable && !$0.disk.hard }) else { throw NECError(message: "跨盘启动需要完整的 DOS 数据软盘组") }
+            try installDisks(&game, images: disks, entry: command)
+            return
+        }
+        if allowHard && disks.count == 1 && data.hard && plan.disk.boot == "missing-dos" {
+            try installDisks(&game, images: disks, entry: command, root: plan.root, auxiliary: auxiliary == "on" || (auxiliary == "auto" && plan.needsB))
+            return
+        }
+        guard auxiliary != "on" else { throw NECError(message: "未找到可安全添加辅助分区的硬盘") }
         for component in command.split(separator: "/") { try dosComponent(String(component)) }
         let available = try bootTemplates(), template = available.first { $0.0 == game.startupTemplate } ?? available[0]
         let drive = data.hard ? "C:" : "B:", working = (command as NSString).deletingLastPathComponent.replacingOccurrences(of: "/", with: "\\")
@@ -69,20 +107,30 @@ extension LibraryFiles {
             if game.startupMemory == "ems" { let memory = Int(game.options["np2kai_ExMemory"] ?? "3") ?? 3; let kb = max(512, min(32768, (memory - 1) * 1024)); config += "DEVICE=\\NECMOB\\EMM386.EXE /EM=\(kb)\r\n"; drivers.append(["host": emm.path, "name": try oem("EMM386.EXE")]) }
             configuration = try oem(config)
         }
-        let file = UUID().uuidString.lowercased() + ".fdi", target = directory(game).appendingPathComponent("media/\(file)")
-        try checked(NECBridge.prepareFloppy(template.2.path, target: target.path, files: drivers, autoexec: try oem(startup), config: configuration, label: nil))
-        game.media.append(DiskImage(file: file, name: "\(template.1) · \(command)", titles: [""], role: "boot"))
+        let config = [template.0, data.file, startup, game.startupMemory, game.options["np2kai_ExMemory"] ?? ""].joined(separator: "\n")
+        let disk = game.media.first { $0.role == "boot" && $0.configuration == config && fileManager.fileExists(atPath: mediaURL(game,$0).path) }
+        let file = disk?.file ?? UUID().uuidString.lowercased() + ".fdi"
+        if disk == nil {
+            let target = directory(game).appendingPathComponent("media/\(file)")
+            try checked(NECBridge.prepareFloppy(template.2.path, target: target.path, files: drivers, autoexec: try oem(startup), config: configuration, label: nil))
+            do { try DiskStorage.convert(target, level: DiskStorage.level) }
+            catch { try? fileManager.removeItem(at: target); throw error }
+            game.media.append(DiskImage(file: file, name: "\(template.1) · \(command)", titles: [""], role: "boot", configuration: config))
+        }
+        game.startupReady = true
         game.floppyA = DiskRef(file: file); game.floppyB = data.hard ? nil : DiskRef(file: data.file)
         game.hardDisk = data.hard ? DiskRef(file: data.file) : nil; game.bootDevice = "floppy"
         game.startupEntry = command; game.startupSource = data.file; game.startupHint = "\(template.1) · \(drive)\\\(command)"
     }
-    func stageDOS(_ source: URL) throws -> DosDraft {
+    func stageDOS(_ source: URL, unpackedTitle: String? = nil) throws -> DosDraft {
         let root = self.root.appendingPathComponent("dos-import-" + UUID().uuidString)
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         do {
             var input = source
-            if source.pathExtension.lowercased() == "zip" {
+            if unpackedTitle == nil && source.pathExtension.lowercased() == "zip" && !source.hasDirectoryPath {
                 input = root.appendingPathComponent("unpacked"); try checked(NECBridge.extractZip(source.path, target: input.path))
+            }
+            if unpackedTitle != nil || input != source {
                 let children = try fileManager.contentsOfDirectory(at: input, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
                 if children.count == 1, (try children[0].resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true { input = children[0] }
             }
@@ -103,7 +151,7 @@ extension LibraryFiles {
             guard !programs.isEmpty else { throw NECError(message: "未找到 BAT、EXE 或 COM 启动文件") }
             programs.sort { a, b in let left = (a.contains("/") ? 10 : 0) + (a.lowercased().hasSuffix(".bat") ? 0 : 2); let right = (b.contains("/") ? 10 : 0) + (b.lowercased().hasSuffix(".bat") ? 0 : 2); return left == right ? a.localizedStandardCompare(b) == .orderedAscending : left < right }
             let all = try fileManager.subpathsOfDirectory(atPath: sourceRoot.path).sorted { $0.split(separator: "/").count < $1.split(separator: "/").count }.map { sourceRoot.appendingPathComponent($0) }
-            return DosDraft(directory: root, name: source.hasDirectoryPath ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent, entries: all, programs: programs)
+            return DosDraft(directory: root, name: unpackedTitle ?? (source.hasDirectoryPath ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent), entries: all, programs: programs)
         } catch { try? fileManager.removeItem(at: root); throw error }
     }
     func commitDOS(_ draft: DosDraft, template: DosTemplate, entry: String, working: String, drive: String, initialization: String) throws -> Game {
@@ -118,10 +166,15 @@ extension LibraryFiles {
             let target = folder.appendingPathComponent("media/dos-game.hdi")
             let entries: [[String: Any]] = try draft.entries.map { file in ["host": file.path, "name": try oem(String(file.path.dropFirst(source.path.count + 1)))] }
             try checked(NECBridge.buildDos(template.file.path, target: target.path, files: entries, startup: try oem(startup), autoexec: try oem(autoexec)))
+            try DiskStorage.convert(target, level: DiskStorage.level)
             game.media = [DiskImage(file: "dos-game.hdi", name: "DOS 游戏硬盘", titles: [""])]; game.hardDisk = DiskRef(file: "dos-game.hdi"); game.bootDevice = "hdd"
             game.startupEntry = "NECGAME/" + entry; game.startupHint = "\(template.name) · \(entry)"
-            for file in draft.entries where ["font.bmp", "freecg98.bmp", "font.rom"].contains(file.lastPathComponent.lowercased()) {
-                let dest = folder.appendingPathComponent("firmware-sources/game"); try fileManager.createDirectory(at: dest, withIntermediateDirectories: true); try fileManager.copyItem(at: file, to: dest.appendingPathComponent(file.lastPathComponent.lowercased()))
+            game.startupReady = true; game.options["np2kai_FastMC"] = "ON"; game.options["np2kai_ExMemory"] = "7"
+            for file in draft.entries where !file.hasDirectoryPath && (file.lastPathComponent.lowercased() == "font.rom" || Self.isBitmapFont(file)) {
+                let name = file.lastPathComponent.lowercased()
+                let dest = folder.appendingPathComponent("firmware-sources/game")
+                try fileManager.createDirectory(at: dest, withIntermediateDirectories: true)
+                try fileManager.copyItem(at: file, to: dest.appendingPathComponent(name == "font.rom" || name.hasSuffix(".bmp") ? name : name + ".bmp"))
             }
             try save(game); try? fileManager.removeItem(at: draft.directory); return game
         } catch { try? fileManager.removeItem(at: folder); throw error }

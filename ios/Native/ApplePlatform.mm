@@ -106,7 +106,12 @@ static __weak NECDisplayView *display;
     double w = std::min(availableW, availableH * ratio), h = w / ratio;
     if ([_aspect isEqual:@"FILL"]) { w = availableW; h = availableH; }
     if ([_aspect isEqual:@"INTEGER"]) { double scale = std::floor(std::min(availableW / width, availableH / height)); if (scale >= 1) { w = width * scale; h = height * scale; } }
-    [encoder setViewport:MTLViewport{(availableW-w)/2,(availableH-h)/2,w,h,0,1}];
+    const double zoom = std::clamp<double>(_magnification, 1, 5);
+    w *= zoom; h *= zoom;
+    const double limitX = std::max(0.0,(w-availableW)/2), limitY = std::max(0.0,(h-availableH)/2);
+    const double x = std::clamp<double>(_pan.x*self.contentScaleFactor,-limitX,limitX);
+    const double y = std::clamp<double>(_pan.y*self.contentScaleFactor,-limitY,limitY);
+    [encoder setViewport:MTLViewport{(availableW-w)/2+x,(availableH-h)/2+y,w,h,0,1}];
     [encoder setRenderPipelineState:_pipeline]; [encoder setFragmentTexture:_texture atIndex:0]; [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding]; [command presentDrawable:drawable]; [command commit];
 }

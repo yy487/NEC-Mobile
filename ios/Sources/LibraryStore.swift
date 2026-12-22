@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 final class LibraryFiles {
     let root: URL
+    var inbox: URL { root.deletingLastPathComponent().appendingPathComponent("导入", isDirectory: true) }
     let schema: OptionSchema
     static let supported98 = ["d88", "88d", "d98", "98d", "nfd", "fdi", "hdi", "nhd", "hdd", "thd", "xdf", "hdm"]
     static let supported88 = ["d88", "88d"]
@@ -12,6 +13,7 @@ final class LibraryFiles {
         root = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("NECMobile", isDirectory: true)
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         schema = try JSONDecoder().decode(OptionSchema.self, from: Data(contentsOf: Self.assets.appendingPathComponent("machine-options.json")))
+        try? fileManager.createDirectory(at: inbox, withIntermediateDirectories: true)
     }
     static var assets: URL { Bundle.main.bundleURL.appendingPathComponent("AppResources", isDirectory: true) }
     func platformRoot(_ platform: Int) -> URL { root.appendingPathComponent("pc\(platform)", isDirectory: true) }
@@ -34,23 +36,9 @@ final class LibraryFiles {
     func find(_ id: String, platform: Int) throws -> Game {
         guard let game = try list(platform).first(where: { $0.id == id }) else { throw NECError(message: "找不到游戏记录") }; return game
     }
-    func readingSelected<T>(_ urls: [URL], operation: ([URL]) throws -> T) throws -> T {
-        func read(_ index: Int, _ coordinated: [URL]) throws -> T {
-            guard index < urls.count else { return try operation(coordinated) }
-            let source = urls[index], scoped = source.startAccessingSecurityScopedResource()
-            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            var failure: NSError?, result: Result<T, Error>?
-            NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &failure) { url in
-                result = Result { try read(index + 1, coordinated + [url]) }
-            }
-            if let failure = failure { throw failure }
-            guard let result = result else { throw NECError(message: "无法读取所选文件，请检查文件是否已下载") }
-            return try result.get()
-        }
-        return try read(0, [])
-    }
     func save(_ value: Game) throws {
         var game = value; game.name = game.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        game.category = game.category?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !game.name.isEmpty, game.name.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") }
         var entries = try list(game.platform); if let index = entries.firstIndex(where: { $0.id == game.id }) { entries[index] = game } else { entries.append(game) }
         try atomicJSON(entries, to: platformRoot(game.platform).appendingPathComponent("games.json"))
@@ -62,6 +50,7 @@ final class LibraryFiles {
         merged.lastPlaySession = latest.lastPlaySession; merged.lastPlayMillis = latest.lastPlayMillis
         merged.lastMachineInfo = latest.lastMachineInfo; merged.firmwareRevision = latest.firmwareRevision
         merged.input = latest.input
+        merged.compatibility = latest.compatibility
         merged.media = latest.media.map { disk in
             var result = disk; if let name = edited.media.first(where: { $0.file == disk.file })?.name { result.name = name }; return result
         }
@@ -99,7 +88,12 @@ final class LibraryFiles {
     func diskInfo(_ file: URL) -> [String: Any] {
         var result = (try? JSONSerialization.jsonObject(with: Data(NECBridge.inspectDisk(file.path).utf8))) as? [String: Any] ?? [:]
         func decode(_ value: String) -> String { value.data(using: .isoLatin1).flatMap { String(data: $0, encoding: oemJapanese) } ?? value }
-        if let programs = result["programs"] as? [String] { result["programs"] = programs.map(decode) }
+        for key in ["programs", "paths", "files", "driveBProbes"] {
+            if let names = result[key] as? [String] { result[key] = names.map(decode) }
+        }
+        for key in ["configs","batches"] {
+            if let rows = result[key] as? [[String:String]] { result[key] = rows.map { $0.mapValues(decode) } }
+        }
         for key in ["autoexec", "config"] { if let text = result[key] as? String { result[key] = decode(text) } }
         if let entries = result["entries"] as? [[String: Any]] { result["entries"] = entries.map { entry in var value = entry; if let name = value["name"] as? String { value["name"] = decode(name) }; return value } }
         return result
@@ -126,39 +120,70 @@ final class LibraryFiles {
         }
         return result
     }
-    func importImages(_ sources: [URL], platform: Int, title: String?) throws -> Game {
+    static func diskExtension(_ source: URL, platform: Int) throws -> String? {
+        let ext = source.pathExtension.lowercased()
+        if platform == 88 { return supported88.contains(ext) ? ext : nil }
+        let magic = NECBridge.mediaHeader(source.path, offset: 0, length: 15) ?? Data()
+        if magic.starts(with: "T98FDDIMAGE.".utf8) || ext == "nfd" {
+            guard magic == Data("T98FDDIMAGE.R0\0".utf8) || magic == Data("T98FDDIMAGE.R1\0".utf8) else {
+                throw NECError(message: "不支持的 NFD 版本或文件头")
+            }
+            return "nfd"
+        }
+        return supported98.contains(ext) ? ext : nil
+    }
+    func importImages(_ sources: [URL], platform: Int, title: String?, appendingTo gameID: String? = nil) throws -> Game {
         var game = Game(name: title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? sources.first?.deletingPathExtension().lastPathComponent ?? "游戏", platform: platform)
+        if let id = gameID { game = try find(id, platform: platform) }
         guard !game.name.isEmpty, game.name.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") }
         let destination = directory(game); try fileManager.createDirectory(at: destination.appendingPathComponent("media"), withIntermediateDirectories: true)
+        let previousNames = Set(game.media.map { $0.name.lowercased() })
+        var added: [URL] = []
         var total: Int64 = 0
         do {
             for source in sources {
-                let ext = source.pathExtension.lowercased(), allowed = platform == 88 ? Self.supported88 : Self.supported98
+                let ext = source.pathExtension.lowercased()
+                let diskType = try Self.diskExtension(source, platform: platform)
+                if gameID != nil && (diskType == nil || previousNames.contains(source.lastPathComponent.lowercased())) { continue }
                 let cover = ["png", "jpg", "jpeg", "webp"].contains(ext) && ["cover", "folder", "front", "title"].contains(source.deletingPathExtension().lastPathComponent.lowercased())
-                guard allowed.contains(ext) || ["rom", "fnt", "bmp", "wav", "bin"].contains(ext) || cover else { continue }
-                let size = byteSize(source); total += size
+                let bitmap = platform == 98 && diskType == nil && Self.isBitmapFont(source)
+                guard diskType != nil || ["rom", "fnt", "bmp", "wav", "bin"].contains(ext) || bitmap || cover else { continue }
+                let size = diskType == nil ? byteSize(source) : try DiskStorage.size(source)
+                total += size
                 guard size > 0, size <= 4 * 1024 * 1024 * 1024, total <= 8 * 1024 * 1024 * 1024 else { throw NECError(message: "游戏文件为空或超过导入上限") }
-                if allowed.contains(ext) {
-                    if ext=="nfd" {
-                        let input=try FileHandle(forReadingFrom:source);defer{try? input.close()}
-                        let magic=try input.read(upToCount:15)
-                        guard magic==Data("T98FDDIMAGE.R0\0".utf8) || magic==Data("T98FDDIMAGE.R1\0".utf8) else {throw NECError(message:"不支持的 NFD 版本或文件头")}
-                    }
+                if let ext = diskType {
+                    guard game.media.count < 512 else { throw NECError(message: "每款游戏最多支持 512 个磁盘文件") }
                     let name = UUID().uuidString.lowercased() + "." + ext, target = destination.appendingPathComponent("media/\(name)")
-                    try fileManager.copyItem(at: source, to: target); try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+                    try DiskStorage.copy(source, to: target, level: DiskStorage.level, share: ext == "hdi")
+                    added.append(target)
+                    try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
                     let titles: [String]
                     do { titles = try Binary.titles(target, platform: platform) }
                     catch { throw NECError(message: source.lastPathComponent + "：" + error.localizedDescription) }
                     game.media.append(DiskImage(file: name, name: source.lastPathComponent, titles: titles))
-                } else if ["rom", "fnt", "bmp", "wav", "bin"].contains(ext) {
+                } else if bitmap || ["rom", "fnt", "bmp", "wav", "bin"].contains(ext) {
                     guard size <= 16 * 1024 * 1024 else { throw NECError(message: "单个固件、字库或 WAV 资源超过 16 MB") }
-                    let name = source.lastPathComponent.lowercased(); guard !name.contains("\n"), name.utf8.count <= 96 else { throw NECError(message: "资源名称无效") }
+                    let name = source.lastPathComponent.lowercased() + (bitmap && ext != "bmp" ? ".bmp" : "")
+                    guard !name.contains("\n"), name.utf8.count <= 96 else { throw NECError(message: "资源名称无效") }
                     let folder = destination.appendingPathComponent("firmware-sources/game"); try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
                     let target = folder.appendingPathComponent(name); guard !fileManager.fileExists(atPath: target.path) else { throw NECError(message: "游戏包有重名资源 \(name)") }
                     try fileManager.copyItem(at: source, to: target)
                 } else if ["png", "jpg", "jpeg", "webp"].contains(ext), ["cover", "folder", "front", "title"].contains(source.deletingPathExtension().lastPathComponent.lowercased()) {
                     let image = try Data(contentsOf: source); if let decoded = UIImage(data: image), let png = decoded.pngData() { try png.write(to: destination.appendingPathComponent("cover.png"), options: .atomic) }
                 }
+            }
+            if gameID != nil {
+                guard !added.isEmpty else { throw NECError(message: "所选磁盘均已同名，未替换原盘。若是不同磁盘，请先改名。") }
+                if platform == 98 {
+                    let analysis = DiskInventory(game: game, files: self)
+                    analysis.apply(to: &game)
+                    if game.startupReady == false && game.played == nil && (game.startupPolicy ?? "auto") == "auto" {
+                        do { try prepareBoot(&game, entry: "", source: "", inventory: analysis) }
+                        catch { game.startupHint = error.localizedDescription }
+                    }
+                }
+                try save(game)
+                return game
             }
             guard !game.media.isEmpty else { throw NECError(message: "没有找到当前平台支持的镜像") }
             game.media.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -169,35 +194,46 @@ final class LibraryFiles {
             if let boot = boot, boot.titles.count > 1 { game.floppyB = DiskRef(file: boot.file, index: 1) }
             else { game.floppyB = soft.first { $0.file != boot?.file }.map { DiskRef(file: $0.file) } }
             game.bootDevice = game.hardDisk == nil ? "floppy" : "hdd"
-            if platform == 98 { do { try prepareBoot(&game, entry: "", source: "") } catch { game.startupHint = error.localizedDescription } }
+            if platform == 98 {
+                do { try prepareBoot(&game, entry: "", source: "") }
+                catch { game.startupReady = false; game.startupHint = error.localizedDescription }
+            }
             try save(game); return game
-        } catch { try? fileManager.removeItem(at: destination); throw error }
+        } catch {
+            if gameID == nil { try? fileManager.removeItem(at: destination) }
+            else { for file in added { try? fileManager.removeItem(at: file) } }
+            throw error
+        }
     }
     func importContainer(_ source: URL, platform: Int, title:String?=nil) throws -> Game {
-        if source.pathExtension.lowercased() == "zip" {
-            let temporary = root.appendingPathComponent("import-" + UUID().uuidString)
-            defer { try? fileManager.removeItem(at: temporary) }
-            try checked(NECBridge.extractZip(source.path, target: temporary.path))
-            return try importImages(files(temporary), platform: platform, title: title ?? source.deletingPathExtension().lastPathComponent)
-        }
-        let values = try source.resourceValues(forKeys: [.isDirectoryKey])
-        return try importImages(values.isDirectory == true ? files(source) : [source], platform: platform,
-                                title: title ?? (values.isDirectory == true ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent))
+        let plan = try GameImportPlan(documents: SelectedDocuments([source], local: true), platform: platform, files: self)
+        return try plan.commit(self, name: title ?? plan.title, disks: plan.disks, gameID: nil)
     }
     func fonts(_ game: Game) throws -> [FontChoice] {
         var result: [FontChoice] = []
         for (key, folder) in [("game", directory(game).appendingPathComponent("firmware-sources/game")), ("global", platformRoot(98).appendingPathComponent("resources"))] {
-            for file in (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where ["font.bmp", "freecg98.bmp", "font.rom"].contains(file.lastPathComponent.lowercased()) {
+            let files = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            func priority(_ file: URL) -> Int {
+                ["freecg98.bmp", "font.bmp", "font.rom"].firstIndex(of: file.lastPathComponent.lowercased()) ?? 3
+            }
+            for file in files.sorted(by: { (priority($0), $0.lastPathComponent) < (priority($1), $1.lastPathComponent) })
+                where file.lastPathComponent.lowercased() == "font.rom" || (file.pathExtension.lowercased() == "bmp" && Self.isBitmapFont(file)) {
                 result.append(FontChoice(id: key + "/" + file.lastPathComponent, name: file.lastPathComponent + " · " + (key == "game" ? "游戏" : "全局"), source: file))
             }
         }
         return result
     }
+    static func isBitmapFont(_ source: URL) -> Bool {
+        guard let input = try? FileHandle(forReadingFrom: source) else { return false }
+        defer { try? input.close() }
+        guard let data = try? input.read(upToCount: 54), data.count == 54, data[0] == 66, data[1] == 77 else { return false }
+        let dib = Int64(Binary.u32(data, 14)), pixels = Int64(Binary.u32(data, 10))
+        return dib >= 40 && pixels >= 14 + dib + 8 && pixels + 2048 * 256 <= byteSize(source)
+            && Binary.u32(data, 18) == 2048 && Int32(bitPattern: Binary.u32(data, 22)).magnitude == 2048
+            && Binary.u16(data, 26) == 1 && Binary.u16(data, 28) == 1 && Binary.u32(data, 30) == 0
+    }
     func validateFont(_ source: URL) throws {
-        guard source.pathExtension.lowercased() == "bmp" else { return }
-        let data = try Data(contentsOf: source)
-        guard data.count >= 54, data[0] == 66, data[1] == 77, Binary.u32(data, 18) == 2048, Int32(bitPattern: Binary.u32(data, 22)).magnitude == 2048,
-              Binary.u16(data, 26) == 1, Binary.u16(data, 28) == 1, Binary.u32(data, 30) == 0, Int(Binary.u32(data, 10)) + 2048 * 256 <= data.count else {
+        if source.pathExtension.lowercased() == "bmp" && !Self.isBitmapFont(source) {
             throw NECError(message: "需使用 2048×2048、1 位未压缩 BMP 字库")
         }
     }
@@ -212,7 +248,7 @@ final class LibraryFiles {
             if sources["2608_rim.wav"] == nil, let alias = sources["2608_rym.wav"] { sources["2608_rim.wav"] = alias }
             candidates.merge(sources) { _, newer in newer }
         }
-        for (name, source) in candidates where !(game.platform == 98 && ["font.bmp", "font.rom", "freecg98.bmp"].contains(name)) {
+        for (name, source) in candidates where !(game.platform == 98 && (name == "font.rom" || name.hasSuffix(".bmp"))) {
             let target = resources.appendingPathComponent(name); if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }; try fileManager.copyItem(at: source, to: target)
         }
         if game.platform == 98 {
@@ -232,8 +268,15 @@ final class LibraryFiles {
             settings["startup_hard_disk"] = try path(game, game.hardDisk); settings["startup_boot_device"] = game.bootDevice; settings["startup_font"] = game.font
         }
         if settings["midi_enabled"] == "ON" {
-            guard let selected = UserDefaults.standard.string(forKey: "soundfont"), fileManager.fileExists(atPath: root.appendingPathComponent("midi/\(selected)").path) else { throw NECError(message: "请先导入并选择 SF2 音色库，或关闭本游戏 MIDI") }
-            settings["midi_soundfont"] = root.appendingPathComponent("midi/\(selected)").path
+            let custom = UserDefaults.standard.string(forKey: "soundfont").map { root.appendingPathComponent("midi/\($0)") }
+            let backup = folder.appendingPathComponent("backup.sf2")
+            if fileManager.fileExists(atPath: backup.path) {
+                settings["midi_soundfont"] = backup.path
+            } else if let custom = custom, fileManager.fileExists(atPath: custom.path) {
+                settings["midi_soundfont"] = custom.path
+            } else {
+                settings["midi_soundfont"] = Self.assets.appendingPathComponent("midi/TimGM6mb.sf2").path
+            }
         }
         let text = settings.keys.sorted().map { "\($0)=\(settings[$0]!)\n" }.joined()
         try Data(text.utf8).write(to: folder.appendingPathComponent("machine.cfg"), options: .atomic)
@@ -255,7 +298,9 @@ final class LibraryFiles {
         return result
     }
     func importResource(_ source: URL, platform: Int, game: Game? = nil) throws {
-        let name = source.lastPathComponent.lowercased(), ext = source.pathExtension.lowercased()
+        let bitmap = platform == 98 && Self.isBitmapFont(source)
+        let name = source.lastPathComponent.lowercased() + (bitmap && source.pathExtension.lowercased() != "bmp" ? ".bmp" : "")
+        let ext = (name as NSString).pathExtension
         guard ["rom", "fnt", "bmp", "wav", "bin", "sys", "exe"].contains(ext), byteSize(source) > 0, byteSize(source) <= 16 * 1024 * 1024 else { throw NECError(message: "请选择有效的 ROM、字库、节奏 WAV 或 DOS 驱动资源，最大 16 MB") }
         if name.hasPrefix("sound") && ext == "rom" && byteSize(source) != 0x4000 { throw NECError(message: "声卡 BIOS ROM 需为 16 KB") }
         if platform == 98 && name.hasSuffix(".bmp") { try validateFont(source) }
@@ -269,12 +314,14 @@ final class LibraryFiles {
         let template = try asset("blank/fat12-1200-v2.fdi"), file = UUID().uuidString.lowercased() + ".fdi"
         let target = directory(game).appendingPathComponent("media/\(file)")
         try checked(NECBridge.prepareFloppy(template.path, target: target.path, files: [], autoexec: nil, config: nil, label: Data("NECSAVE".utf8)))
+        do { try DiskStorage.convert(target, level: DiskStorage.level) }
+        catch { try? fileManager.removeItem(at: target); throw error }
         let disk = DiskImage(file: file, name: "存档盘 \(game.media.filter { $0.role == "save" }.count + 1)", titles: [""], role: "save"); game.media.append(disk); try save(game); return disk
     }
     func addTools(_ game: inout Game) throws -> DiskImage {
         if let existing = game.media.first(where: { $0.role == "tools" }) { return existing }
         let template = try asset("tools/freedos-v2.fdi"), file = UUID().uuidString.lowercased() + ".fdi"
-        try fileManager.copyItem(at: template, to: directory(game).appendingPathComponent("media/\(file)"))
+        try DiskStorage.copy(template, to: directory(game).appendingPathComponent("media/\(file)"), level: DiskStorage.level)
         let disk = DiskImage(file: file, name: "FreeDOS(98) 维护工具盘", titles: [""], role: "tools"); game.media.append(disk); try save(game); return disk
     }
 }
@@ -305,22 +352,5 @@ final class LibraryStore: ObservableObject {
         guard player == nil else { return }
         let session = PlayerSession(store: self, game: game, restoreSlot: slot)
         player = session; session.begin()
-    }
-    func importGames(_ urls: [URL], name: String? = nil, platform selectedPlatform: Int? = nil, access:SelectedDocuments?=nil, complete: @escaping (Game) -> Void = { _ in }) {
-        let platform = selectedPlatform ?? platform
-        perform("正在导入游戏…", operation: {
-            defer { withExtendedLifetime(access) {} }
-            guard !urls.isEmpty,urls.count<=512 else {throw NECError(message:"请选择单款游戏的磁盘，最多 512 个文件")}
-            if let name = name { let value = name.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty, value.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") } }
-            return try self.files.readingSelected(urls) { selected in
-            if selected.count == 1, let first = selected.first {
-                let directory = try first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-                if first.pathExtension.lowercased() == "zip" || directory {
-                    return try self.files.importContainer(first,platform:platform,title:name)
-                }
-            }
-            return try self.files.importImages(selected, platform: platform, title: name)
-            }
-        }) { game in self.progress = "已添加到游戏库"; complete(game) }
     }
 }

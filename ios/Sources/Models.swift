@@ -30,6 +30,7 @@ func formattedBytes(_ value: Int64) -> String { ByteCountFormatter.string(fromBy
 struct DiskRef: Codable, Hashable { var file: String; var index: Int = 0 }
 struct DiskImage: Codable, Identifiable, Hashable {
     var file: String; var name: String; var titles: [String]; var role: String = ""
+    var configuration: String?
     var id: String { file }
     var hard: Bool { ["hdi", "nhd", "hdd", "thd"].contains((file as NSString).pathExtension.lowercased()) }
     func label(_ index: Int) -> String { titles.count > 1 ? "\(name) · \(index + 1) · \(titles.indices.contains(index) ? titles[index] : "")" : name }
@@ -38,6 +39,8 @@ struct Game: Codable, Identifiable {
     var id = UUID().uuidString.lowercased()
     var name: String
     var platform: Int
+    var favorite: Bool?
+    var category: String?
     var media: [DiskImage] = []
     var floppyA: DiskRef?; var floppyB: DiskRef?; var hardDisk: DiskRef?
     var bootDevice = "auto"
@@ -50,6 +53,14 @@ struct Game: Codable, Identifiable {
     var startupTemplate = ""
     var startupMemory = "none"
     var startupHint = ""
+    var userDisk: String?
+    var startupPolicy: String?
+    var auxiliaryDrive: String?
+    var startupReady: Bool?
+    var diagnostics: String?
+    var memorySuggestion: Int?
+    var mouseSuggestion: Bool?
+    var compatibility: [String: String]?
     var played: Date?
     var playMillis: Int64 = 0
     var lastMachineInfo = ""
@@ -62,6 +73,7 @@ struct Game: Codable, Identifiable {
     func label(_ ref: DiskRef?) -> String { guard let ref = ref, let disk = disk(ref) else { return "空" }; return disk.label(ref.index) }
 }
 struct InputSettings: Codable {
+    var toolRing: [String]?
     var mode = "auto"; var last = "keys"; var tap = 13; var keypad = true; var mouseSpeed = 1.0; var fullKeyboard = false; var preset = ""
 }
 struct MachineOption: Codable, Identifiable {
@@ -90,11 +102,10 @@ enum Binary {
     static func u32(_ data: Data, _ offset: Int) -> UInt32 { UInt32(u16(data, offset)) | UInt32(u16(data, offset + 2)) << 16 }
     static func titles(_ url: URL, platform: Int) throws -> [String] {
         if platform == 98 { return [""] }
-        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-        let length = try handle.seekToEnd(); var offset: UInt64 = 0; var result: [String] = []
+        let length = UInt64(try DiskStorage.size(url)); var offset: UInt64 = 0; var result: [String] = []
         while offset < length {
             guard result.count < 64, length - offset >= 0x2b0 else { throw NECError(message: "D88 文件头或内嵌盘数量无效") }
-            try handle.seek(toOffset: offset); let header = try handle.read(upToCount: 0x2b0) ?? Data()
+            let header = NECBridge.mediaHeader(url.path, offset: Int64(offset), length: 0x2b0) ?? Data()
             guard header.count == 0x2b0 else { throw NECError(message: "D88 文件已截断") }
             if offset == 0 && String(data: header.prefix(16), encoding: .ascii) == "M88 RawDiskImage" { return ["Raw Disk"] }
             let size = UInt64(u32(header, 0x1c)); guard size >= 0x2b0, size <= length - offset else { throw NECError(message: "D88 内嵌盘大小无效") }

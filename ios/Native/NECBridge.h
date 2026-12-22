@@ -2,6 +2,9 @@
 NS_ASSUME_NONNULL_BEGIN
 @interface NECDisplayView : UIView
 @property(nonatomic, copy) NSString *aspect;
+@property(nonatomic) CGFloat magnification;
+@property(nonatomic) CGPoint pan;
+- (void)render;
 - (nullable NSData *)snapshotPNG;
 @end
 
@@ -15,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)reset;
 + (void)flush;
 + (void)audioChanged;
++ (void)speed:(NSInteger)percent;
 + (NSInteger)startupState;
 + (NSUInteger)videoGeometry;
 + (NSString *)statusText;
@@ -27,8 +31,19 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSInteger)diskIndex:(NSInteger)drive;
 + (NSString *)mount:(NSInteger)drive path:(NSString *)path index:(NSInteger)index;
 + (NSString *)state:(NSString *)folder load:(BOOL)load;
++ (NSString *)checkpoint:(NSString *)folder;
++ (NSString *)memory:(NSInteger)action numbers:(NSArray<NSNumber *> *)numbers;
++ (void)cancelSearch:(BOOL)cancel;
++ (NSData *)dosTrace;
++ (BOOL)sessionActive;
++ (int64_t)mediaLength:(NSString *)path;
++ (nullable NSData *)mediaHeader:(NSString *)path offset:(int64_t)offset length:(NSInteger)length;
++ (NSString *)copyMedia:(NSString *)source target:(NSString *)target level:(NSInteger)level shared:(BOOL)shared;
 + (BOOL)validSoundFont:(NSString *)path;
 + (NSString *)inspectDisk:(NSString *)path;
++ (NSString *)extractDisk:(NSString *)path target:(NSString *)target;
++ (NSString *)installedDisk:(NSString *)path target:(NSString *)target startup:(NSData *)startup;
++ (NSString *)rebuildDisk:(NSString *)path target:(NSString *)target files:(NSArray<NSDictionary *> *)files startup:(NSData *)startup autoexec:(NSData *)autoexec rootLayout:(BOOL)rootLayout auxiliary:(BOOL)auxiliary;
 + (NSData *)dosAutoexec:(NSString *)path;
 + (NSString *)buildDos:(NSString *)source target:(NSString *)target files:(NSArray<NSDictionary *> *)files startup:(NSData *)startup autoexec:(NSData *)autoexec;
 + (NSString *)prepareFloppy:(NSString *)source target:(NSString *)target files:(NSArray<NSDictionary *> *)files autoexec:(nullable NSData *)autoexec config:(nullable NSData *)config label:(nullable NSData *)label;

@@ -1,4 +1,5 @@
 #include "core_api.h"
+#include "host_input.h"
 #include "machine_config.h"
 #include "midi_synth.h"
 #include "snapshot_meta.h"
@@ -76,7 +77,20 @@ std::array<int16_t, audioCapacity * 2> audioBuffer{};
 std::atomic<uint64_t> audioRead{0}, audioWrite{0};
 struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; std::vector<int64_t> numbers; };
 std::deque<Command> commands;
-enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit };
+enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Speed, Checkpoint };
+
+std::deque<std::string> dosLog;
+void dosFile(unsigned op,const char* name,int result){
+    const char* kind=op==0x3b?"CD":op==0x3c?"CREATE":op==0x41?"DELETE":op==0x4b?"EXEC":
+                     op==0x4e?"FIND":op==0x43?"ATTR":op==0x56?"RENAME":"OPEN";
+    std::string base=std::string(kind)+" "+name;
+    std::lock_guard<std::mutex> lock(statusMutex);
+    if(result>=0 && !dosLog.empty() && dosLog.back()==base)dosLog.pop_back();
+    if(result>=0)base+=result==0?" [OK]":" [DOS "+std::to_string(result)+"]";
+    if(!dosLog.empty() && dosLog.back()==base)return;
+    if(dosLog.size()>=96)dosLog.pop_front();
+    dosLog.emplace_back(std::move(base));
+}
 
 void message(const char* text) {
     if (!text) return;
@@ -252,13 +266,7 @@ void enqueue(Command command) {
 void run(int platform, std::string directory, std::string disk, std::string secondDisk, int mode, int firstIndex, int secondIndex, bool mouseEnabled) {
     void* library = nullptr;
     const NecCore* core = nullptr;
-    std::array<bool, 512> held{};
-    std::array<std::deque<bool>, 512> keyChanges;
-    std::array<unsigned, 512> keyHoldFrames{};
-    std::array<std::deque<bool>, 3> buttonChanges;
-    std::array<unsigned, 3> buttonHoldFrames{};
-    unsigned buttons = 0;
-    int motionX = 0, motionY = 0;
+    HostInput input;
     bool stateBroken=false;
     SnapshotMeta current;
     current.platform=platform; current.mode=mode; current.directory=directory;
@@ -276,29 +284,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         if (count && core->memory(regions.data(), count) != count) throw std::runtime_error("内存区域已改变，请重新打开修改器");
         return regions;
     });
-    auto requestEdge = [](std::deque<bool>& edges, bool current, bool requested) {
-        if ((edges.empty() ? current : edges.back()) == requested) return;
-        // Keep at most one pending tap; old taps must not play back after the finger stops.
-        if (edges.size() >= 2) edges.clear();
-        if ((edges.empty() ? current : edges.back()) != requested) edges.push_back(requested);
-    };
-    auto sampleEdge = [](std::deque<bool>& edges, unsigned& hold, bool current, unsigned pressFrames, unsigned releaseFrames) {
-        if (hold) --hold;
-        if (!hold && !edges.empty()) {
-            current = edges.front(); edges.pop_front();
-            hold = current ? pressFrames : releaseFrames;
-        }
-        return current;
-    };
-    auto releaseKeys = [&] {
-        for (size_t i = 0; i < held.size(); ++i) if (held[i]) core->key(i, false);
-        held.fill(false);
-        for (auto& edges : keyChanges) edges.clear();
-        for (auto& edges : buttonChanges) edges.clear();
-        keyHoldFrames.fill(0); buttonHoldFrames.fill(0);
-        buttons = 0; motionX = motionY = 0;
-        core->mouse(0, 0, 0);
-    };
+    auto releaseKeys = [&] { input.release(*core); };
     auto syncFile=[](const std::string& path) {
         int fd=::open(path.c_str(),O_RDONLY); if (fd<0) return false;
         bool ok=fsync(fd)==0; ::close(fd); return ok;
@@ -321,7 +307,15 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         MidiSynth checkMidi;
         if (!target.read(folder+"/host.bin") || target.platform != current.platform || !checkMidi.load(folder+"/midi.bin")) return "State is incomplete or incompatible";
 #if defined(__APPLE__)
-        if (!target.relocate(directory)) return "State belongs to a different game";
+        std::string restoredFrom;
+        std::ifstream origin(folder + "/original.id");
+        if (origin) std::getline(origin,restoredFrom);
+        if (!target.relocate(directory,restoredFrom)) return "State belongs to a different game";
+        for (const auto& path:target.media) if (!path.empty()) {
+            auto prefix=directory+"/media/";
+            if(path.rfind(prefix,0)!=0 || path.find('/',prefix.size())!=std::string::npos ||
+               path.substr(prefix.size())==".." || path.substr(prefix.size())==".") return "State disk path is invalid";
+        }
 #endif
         if (target.directory != directory) return "State belongs to a different game";
         if (target.mode!=current.mode || stateHardwareConfig(target.config)!=stateHardwareConfig(current.config)) return "State machine settings do not match; restore the saved settings first";
@@ -377,23 +371,29 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         library = dlopen(necAppleCorePath(platform).c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
         if (!library) throw std::runtime_error(dlerror());
-        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core"));
+        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v1"));
         if (!entry) throw std::runtime_error("Native core entry is missing");
-        core = entry();
+        const NecCore* api=entry();
+        if(!api || api->version!=NEC_CORE_ABI || api->size!=sizeof(NecCore) || api->platform!=uint32_t(platform) ||
+           ((api->capabilities&NEC_VERIFY_FLOPPY) && !api->diskPath) || (!hardDiskPath.empty() && !(api->capabilities&NEC_HARD_DISK)))
+            throw std::runtime_error("Native core API mismatch");
+        core=api;
+        bool embedded=core->capabilities&NEC_EMBEDDED_DISKS;
+        { std::lock_guard<std::mutex> lock(statusMutex); dosLog.clear(); }
         message("Starting core...");
         // PC-88 needs both internal disk selections installed before the boot reset.
-        if (!core->open(directory.c_str(), platform == 88 ? "" : disk.c_str(), platform == 88 ? "" : secondDisk.c_str(), mode, {video, audio, message, [](uint8_t byte) {
+        if (!core->open(directory.c_str(), embedded ? "" : disk.c_str(), embedded ? "" : secondDisk.c_str(), mode, {video, audio, message, [](uint8_t byte) {
                 if (midiSynth.enabled()) { if (!midiReceived) { midiReceived=true; message("MIDI hardware output active"); } midiSynth.write(byte); }
             }, [](const char* text) {
                 necLog(NecLogWarning, "NECMobile", text);
                 std::lock_guard<std::mutex> lock(statusMutex);
                 startupWarning = text;
-            }, wantVideo})) {
+            }, wantVideo, dosFile})) {
             std::lock_guard<std::mutex> lock(statusMutex);
             throw std::runtime_error(status == "Starting core..." ? "Core initialization failed. Check the selected platform, ROMs and disk." :
                                      "Core initialization failed: " + status);
         }
-        if (platform == 88) {
+        if (embedded) {
             if (firstIndex < 0 || firstIndex >= 64 || secondIndex < 0 || secondIndex >= 64 ||
                     (!secondDisk.empty() && disk == secondDisk && firstIndex == secondIndex) ||
                     (!disk.empty() && !core->mount(0, disk.c_str(), firstIndex, false)) ||
@@ -429,16 +429,10 @@ void run(int platform, std::string directory, std::string disk, std::string seco
             for (const auto& command : pending) {
                 switch (command.type) {
                 case Key:
-                    if (command.a >= 0 && command.a < int(held.size())) {
-                        if (!paused.load()) requestEdge(keyChanges[command.a], held[command.a], command.b != 0);
-                    }
+                    if (!paused.load()) input.key(command.a,command.b != 0);
                     break;
                 case Mouse:
-                    if (!paused.load() && mouseEnabled) {
-                        motionX += command.a; motionY += command.b;
-                        for (size_t i = 0; i < buttonChanges.size(); ++i)
-                            requestEdge(buttonChanges[i], (buttons & (1u << i)) != 0, (command.c & (1u << i)) != 0);
-                    }
+                    if (!paused.load() && mouseEnabled) input.mouse(command.a,command.b,command.c);
                     break;
                 case Mount: {
                     if (command.a < 0 || command.a > 1 || command.b < 0 || command.b >= 64) {
@@ -488,6 +482,25 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 case Resume: if (!stateBroken) paused.store(false); audioRetry = {}; next = std::chrono::steady_clock::now(); message("Running"); break;
                 case ReleaseKeys: releaseKeys(); break;
                 case ReopenAudio: closeAudio(); audioRetry = {}; audioDisconnected.store(false); break;
+                case Speed:
+                    closeAudio();
+                    audioRetry = {};
+                    fullSpeed = command.a == 0;
+                    hostSpeed = fullSpeed ? 1.0 : std::clamp(command.a, 50, 200) / 100.0;
+                    lastVideo = {};
+                    next = std::chrono::steady_clock::now();
+                    break;
+                case Checkpoint: {
+                    std::string result;
+                    try {
+                        if (stateBroken || command.path.rfind(directory + "/states/",0) != 0 ||
+                            command.path.find("..") != std::string::npos || !saveSession(command.path))
+                            result = "Checkpoint unavailable";
+                    } catch (...) { result = "Checkpoint unavailable"; }
+                    if (command.result) command.result->set_value(result);
+                    next = std::chrono::steady_clock::now();
+                    break;
+                }
                 case SaveState: case LoadState: {
                     std::string result;
                     try {
@@ -536,21 +549,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 if (state != held[i]) { held[i] = state; core->key(i, state); }
             }
             for (size_t i = 0; i < buttonChanges.size(); ++i) {
-                // Slow guest polling must see complete clicks even when the physical tap is brief.
-                bool state = sampleEdge(buttonChanges[i], buttonHoldFrames[i], (buttons & (1u << i)) != 0, 6, 2);
-                if (state) buttons |= 1u << i;
-                else buttons &= ~(1u << i);
-            }
-            core->mouse(motionX, motionY, buttons);
-            motionX = motionY = 0;
-            editor.tick();
-            core->frame();
-            editor.tick();
-            if (core->mouseReads) {
-                unsigned reads = core->mouseReads();
-                if (reads != lastMouseReads) guestMouseActive.store(true);
-                lastMouseReads = reads;
-            }
+            input.frame(*core, shortDirections);
             now = std::chrono::steady_clock::now();
             if (now - lastFlush > std::chrono::seconds(2)) {
                 if (!core->flush()) message("Disk write failed");
@@ -731,15 +730,28 @@ void releaseKeys() { enqueue({ReleaseKeys}); }
 void reset() { enqueue({Reset}); }
 void flush() { enqueue({Flush}); }
 void audioChanged() { enqueue({ReopenAudio}); }
+void speed(int percent) { enqueue({Speed, percent}); }
 std::string request(Command command) {
     command.result = std::make_shared<std::promise<std::string>>(); auto result = command.result->get_future();
     { std::lock_guard<std::mutex> lock(commandMutex);
       if (!workerRunning.load() || stopping.load()) return "Game session has stopped";
       commands.push_back(std::move(command)); }
-    wake.notify_one(); return result.get();
+    wake.notify_one();
+    try { return result.get(); } catch (const std::future_error&) { return "Game session has stopped"; }
 }
 std::string mount(int drive, const std::string& path, int index) { return request({Mount, drive, index, 0, path}); }
 std::string state(const std::string& path, bool load) { return request({load ? LoadState : SaveState, 0, 0, 0, path}); }
+std::string checkpoint(const std::string& path) { return request({Checkpoint,0,0,0,path}); }
+std::string memory(int action, std::vector<int64_t> numbers) {
+    return request({MemoryEdit,action,0,0,{},nullptr,std::move(numbers)});
+}
+void cancelSearch(bool cancel) { MemoryEditor::cancelSearch(cancel); }
+std::string dosTrace() {
+    std::lock_guard<std::mutex> lock(statusMutex);
+    std::string result;
+    for (const auto& line : dosLog) result += line + "\n";
+    return result;
+}
 std::string statusText() { std::lock_guard<std::mutex> lock(statusMutex); return status; }
 std::string errorText() { std::lock_guard<std::mutex> lock(statusMutex); return startupError; }
 std::string machineText() { std::lock_guard<std::mutex> lock(statusMutex); return machineInfo; }
@@ -748,6 +760,7 @@ std::string takeWarning() { std::lock_guard<std::mutex> lock(statusMutex); auto 
 std::string disk(int drive) { std::lock_guard<std::mutex> lock(statusMutex); return drive >= 0 && drive < 2 ? driveMedia[drive] : ""; }
 int diskIndex(int drive) { std::lock_guard<std::mutex> lock(statusMutex); return drive >= 0 && drive < 2 ? driveIndices[drive] : 0; }
 int startup() { return startState.load(); }
+bool running() { return workerRunning.load(); }
 uint32_t geometry() { return videoGeometry.load(); }
 bool mouseActive() { return guestMouseActive.load(); }
 bool validSoundFont(const std::string& path) { try { return MidiSynth::validate(path); } catch (...) { return false; } }

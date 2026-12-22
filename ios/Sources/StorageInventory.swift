@@ -3,12 +3,19 @@ import Foundation
 struct StorageEntry: Identifiable {
     let url: URL, category: String, owner: String, name: String, bytes: Int64
     var id: String { url.path }
+    enum Target {
+        case disk(Game, DiskImage), slot(Game, Int), garbage
+    }
+    var target: Target?
+    var protection: String?
+    var logical: Int64?
+    var packed = false
 }
 
 extension LibraryFiles {
     func storageInventory() throws -> [StorageEntry] {
         var owners = [URL:String](), names = [URL:String](), snapshots = [URL:String]()
-        var garbage = Set<URL>()
+        var garbage = Set<URL>(), targets = [URL:StorageEntry.Target](), protected = [URL:String]()
         let fm = FileManager.default
         func children(_ url: URL) throws -> [URL] {
             guard fm.fileExists(atPath:url.path) else { return [] }
@@ -22,31 +29,41 @@ extension LibraryFiles {
                 let dir=directory(game); owners[dir.standardizedFileURL]="PC-\(platform) · \(game.name)"
                 for disk in game.media {
                     let use = (game.floppyA?.file==disk.file ? " · 默认 A" : "") + (game.floppyB?.file==disk.file ? " · 默认 B" : "") + (game.hardDisk?.file==disk.file ? " · 默认硬盘" : "")
-                    names[mediaURL(game,disk).standardizedFileURL]=disk.name+use
+                    let key = mediaURL(game,disk).standardizedFileURL
+                    names[key] = disk.name + use
+                    targets[key] = .disk(game,disk)
+                    if !use.isEmpty { protected[key] = "默认盘位" }
                 }
                 let slots=StateStore(dir); var referenced=Set<String>(); var healthy=true
-                for slot in StateStore.slots {
+                for slot in StateStore.allSlots {
                     do { if let ptr=try slots.record(slot) {
                         referenced.insert(ptr.folder)
-                        snapshots[slots.root.appendingPathComponent(ptr.folder,isDirectory:true).standardizedFileURL]=slots.label(slot)
+                        let key = slots.root.appendingPathComponent(ptr.folder,isDirectory:true).standardizedFileURL
+                        snapshots[key] = slots.label(slot)
+                        targets[key] = .slot(game, slot)
                         if let saved=try? slots.info(slot) {
                             let paths=[saved.first,saved.second,saved.configuration["host_hard_disk"] ?? ""]
                             for name in Set(paths.filter{!$0.isEmpty}.map{($0 as NSString).lastPathComponent}) {
                                 if let disk=game.media.first(where:{$0.file==name}) {
                                     let key=mediaURL(game,disk).standardizedFileURL
                                     names[key,default:disk.name]+=" · "+StateStore.title(slot)
+                                    protected[key] = "存档正在使用"
                                 }
                             }
-                        }
+                        } else { healthy = false }
                     } } catch { healthy=false }
+                }
+                if !healthy {
+                    for disk in game.media { protected[mediaURL(game,disk).standardizedFileURL] = "有存档无法读取" }
                 }
                 for item in try children(slots.root) {
                     let name=item.lastPathComponent
-                    if (healthy && UUID(uuidString:name) != nil && !referenced.contains(name)) || name=="recovery" || (name.hasPrefix("load-") && UUID(uuidString:String(name.dropFirst(5))) != nil) { garbage.insert(item.standardizedFileURL) }
+                    if (healthy && UUID(uuidString:name) != nil && !referenced.contains(name)) || (name.hasPrefix("load-") && UUID(uuidString:String(name.dropFirst(5))) != nil) { garbage.insert(item.standardizedFileURL) }
+                }
+                for item in try children(dir.appendingPathComponent("media")) where (item.pathExtension == "pending" || item.lastPathComponent.hasSuffix(".pending.hdi")) && UUID(uuidString: String(item.lastPathComponent.prefix(36))) != nil {
+                    garbage.insert(item.standardizedFileURL)
                 }
             }
-            let ids=Set(games.map(\.id))
-            for item in try children(base.appendingPathComponent("games")) where UUID(uuidString:item.lastPathComponent) != nil && !ids.contains(item.lastPathComponent) { garbage.insert(item.standardizedFileURL) }
         }
         for item in try children(root) {
             for prefix in ["import-","resource-import-","dos-import-"] where item.lastPathComponent.hasPrefix(prefix) && UUID(uuidString:String(item.lastPathComponent.dropFirst(prefix.count))) != nil { garbage.insert(item.standardizedFileURL) }
@@ -69,7 +86,14 @@ extension LibraryFiles {
                     label=url.pathExtension=="sf2" ? ((try? String(contentsOf:url.appendingPathExtension("name"),encoding:.utf8)) ?? url.lastPathComponent) : url.deletingLastPathComponent().lastPathComponent+"/"+url.lastPathComponent
                 } else { category="其他数据"; label=url.lastPathComponent }
             }
-            if count>0 { rows.append(StorageEntry(url:url,category:category,owner:owner,name:label,bytes:count)) }
+            if count>0 {
+                let disk = category == "游戏磁盘"
+                var row = StorageEntry(url: url, category: category, owner: owner, name: label, bytes: disk ? DiskStorage.allocated(url) : count)
+                row.target = garbage.contains(key) ? .garbage : targets[key]
+                row.protection = protected[key]
+                if disk { row.logical = try? DiskStorage.size(url); row.packed = DiskStorage.packed(url) }
+                rows.append(row)
+            }
         }
         try visit(root,"应用共用")
         return rows.sorted{$0.bytes>$1.bytes}

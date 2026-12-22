@@ -353,7 +353,8 @@ static size_t memory(NecMemoryRegion* regions, size_t capacity) {
     }
     return count;
 }
-extern "C" const NecCore* nec_core() {
-    static const NecCore api{"M88 C++ / PC-8801", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, nullptr, mouseReads, memory};
+extern "C" const NecCore* nec_core_v1() {
+    static const NecCore api{NEC_CORE_ABI,sizeof(NecCore),88,NEC_EMBEDDED_DISKS,
+        "M88 C++ / PC-8801", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, nullptr, mouseReads, memory};
     return &api;
 }

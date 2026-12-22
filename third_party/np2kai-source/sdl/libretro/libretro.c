@@ -1956,6 +1956,7 @@ RETRO_API bool necmobile_set_floppy(unsigned drive, const char* path)
    return true;
 }
 
+#include "nec_dos_trace.h"
 /* NEC Mobile state and MIDI bridge. */
 #include <sound/soundrom.h>
 #include <diskimage/fddfile.h>

@@ -21,7 +21,9 @@ shutil.copy2(ROOT / 'CHANGELOG.md', resources / 'updates/changelog.md')
 classes = ROOT / 'work/ios-options'
 classes.mkdir(parents=True, exist_ok=True)
 subprocess.run(['javac', '-encoding', 'UTF-8', '-d', str(classes), str(ROOT / 'app/src/main/java/org/necmobile/MachineOptions.java'), str(ROOT / 'app/src/main/java/org/necmobile/InputPresets.java'),
-                str(ROOT / 'ios/Tools/ExportOptions.java')], check=True)
+                str(ROOT / 'ios/Tools/ExportOptions.java'), str(ROOT / 'ios/Tools/MuseumMesh.java')], check=True)
+subprocess.run(['java','-cp',str(classes),'org.necmobile.MuseumMesh',str(resources / 'museum')],check=True)
+shutil.copy2(ROOT / 'ios/Resources/desktop_coast.webp', resources / 'museum/desktop_coast.webp')
 subprocess.run(['java', '-cp', str(classes), 'org.necmobile.ExportOptions', str(resources / 'machine-options.json')], check=True)
 mac_sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
 subprocess.run(['xcrun', '--sdk', 'macosx', 'swift', '-sdk', mac_sdk, '-target', platform.machine() + '-apple-macosx13.0',
