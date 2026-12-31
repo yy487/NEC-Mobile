@@ -678,6 +678,9 @@ int np2_main(int argc, char *argv[]) {
 	mousemng_hidecursor();
 #endif	/* __LIBRETRO__ */
 	scrndraw_redraw();
+#if defined(__LIBRETRO__)
+    { extern void necmobile_prepare_ide(void); necmobile_prepare_ide(); }
+#endif
 	pccore_reset();
 
 #if defined(SUPPORT_RESUME)

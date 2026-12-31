@@ -132,6 +132,7 @@ final class GameImportPlan: Identifiable {
     private var unpacked: URL?
     private var folder: URL?
     private var resources: [URL] = []
+    private(set) var bins: [URL] = []
     private(set) var disks: [URL] = []
     private(set) var hasDOS = false
     private(set) var title = ""
@@ -168,8 +169,14 @@ final class GameImportPlan: Identifiable {
             if let folder = folder { candidates = try files.files(folder) }
             for file in candidates {
                 let ext = file.pathExtension.lowercased()
-                if try LibraryFiles.diskExtension(file, platform: platform) != nil {
+                if platform == 98 && ext == "cue" {
                     disks.append(file)
+                } else if platform == 98 && ext == "bin" {
+                    bins.append(file)
+                } else if try LibraryFiles.diskExtension(file, platform: platform) != nil {
+                    disks.append(file)
+                } else if platform == 98 && ext == "bmp" && LibraryFiles.isBitmapFont(file) {
+                    resources.append(file)
                 } else if folder == nil {
                     throw NECError(message: "PC-\(platform) 不支持所选文件 \(file.lastPathComponent)，请选择磁盘镜像、文件夹或 ZIP")
                 } else {
@@ -178,7 +185,7 @@ final class GameImportPlan: Identifiable {
                         || (platform == 98 && LibraryFiles.isBitmapFont(file)) { resources.append(file) }
                 }
             }
-            guard !disks.isEmpty || hasDOS else { throw NECError(message: "没有找到 PC-\(platform) 支持的磁盘镜像或启动文件") }
+            guard !disks.isEmpty || hasDOS || (folder == nil && !bins.isEmpty) else { throw NECError(message: "没有找到 PC-\(platform) 支持的磁盘镜像或启动文件") }
             disks.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
     }
@@ -200,9 +207,11 @@ final class GameImportPlan: Identifiable {
     }
 
     func commit(_ files: LibraryFiles, name: String, disks selected: [URL], gameID: String?) throws -> Game {
-        let sources = selected + (gameID == nil ? resources : [])
+        let includesCD = selected.contains { $0.pathExtension.lowercased() == "cue" }
+        let hasSheets = disks.contains { $0.pathExtension.lowercased() == "cue" }
+        let sources = selected + (includesCD || !hasSheets ? bins : []) + (gameID == nil ? resources : [])
         if unpacked != nil {
-            return try files.importImages(sources, platform: platform, title: name, appendingTo: gameID)
+            return try files.importImages(sources, platform: platform, title: name, appendingTo: gameID, folder: unpacked)
         }
         return try documents.read { resolved in
             var inputs = sources
@@ -213,7 +222,7 @@ final class GameImportPlan: Identifiable {
                 inputs = try files.files(base).filter { wanted.contains(String($0.path.dropFirst(base.path.count + 1))) }
                 guard inputs.count == sources.count else { throw NECError(message: "目录内容已变化，请重新选择") }
             }
-            return try files.importImages(inputs, platform: platform, title: name, appendingTo: gameID)
+            return try files.importImages(inputs, platform: platform, title: name, appendingTo: gameID, folder: folder == nil ? nil : resolved[0])
         }
     }
 }

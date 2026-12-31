@@ -1,4 +1,5 @@
 #include "core_api.h"
+#include "debug_session.h"
 #include "host_input.h"
 #include "machine_config.h"
 #include "midi_synth.h"
@@ -77,23 +78,16 @@ std::array<int16_t, audioCapacity * 2> audioBuffer{};
 std::atomic<uint64_t> audioRead{0}, audioWrite{0};
 struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; std::vector<int64_t> numbers; };
 std::deque<Command> commands;
-enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Speed, Checkpoint };
+enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Speed, Checkpoint, Inspect };
 
-std::deque<std::string> dosLog;
+DebugSession diagnostics;
 void dosFile(unsigned op,const char* name,int result){
-    const char* kind=op==0x3b?"CD":op==0x3c?"CREATE":op==0x41?"DELETE":op==0x4b?"EXEC":
-                     op==0x4e?"FIND":op==0x43?"ATTR":op==0x56?"RENAME":"OPEN";
-    std::string base=std::string(kind)+" "+name;
-    std::lock_guard<std::mutex> lock(statusMutex);
-    if(result>=0 && !dosLog.empty() && dosLog.back()==base)dosLog.pop_back();
-    if(result>=0)base+=result==0?" [OK]":" [DOS "+std::to_string(result)+"]";
-    if(!dosLog.empty() && dosLog.back()==base)return;
-    if(dosLog.size()>=96)dosLog.pop_front();
-    dosLog.emplace_back(std::move(base));
+    diagnostics.file(op,name,result);
 }
 
 void message(const char* text) {
     if (!text) return;
+    diagnostics.event(text);
     necLog(NecLogInfo, "NECMobile", text);
     std::lock_guard<std::mutex> lock(statusMutex);
     status = text;
@@ -371,15 +365,16 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         library = dlopen(necAppleCorePath(platform).c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
         if (!library) throw std::runtime_error(dlerror());
-        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v1"));
+        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v2"));
         if (!entry) throw std::runtime_error("Native core entry is missing");
         const NecCore* api=entry();
         if(!api || api->version!=NEC_CORE_ABI || api->size!=sizeof(NecCore) || api->platform!=uint32_t(platform) ||
+           !api->debug || (platform==98 && (!(api->capabilities&NEC_CD_ROM) || !api->diskPath)) ||
            ((api->capabilities&NEC_VERIFY_FLOPPY) && !api->diskPath) || (!hardDiskPath.empty() && !(api->capabilities&NEC_HARD_DISK)))
             throw std::runtime_error("Native core API mismatch");
         core=api;
         bool embedded=core->capabilities&NEC_EMBEDDED_DISKS;
-        { std::lock_guard<std::mutex> lock(statusMutex); dosLog.clear(); }
+        diagnostics.begin();
         message("Starting core...");
         // PC-88 needs both internal disk selections installed before the boot reset.
         if (!core->open(directory.c_str(), embedded ? "" : disk.c_str(), embedded ? "" : secondDisk.c_str(), mode, {video, audio, message, [](uint8_t byte) {
@@ -403,6 +398,8 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         }
         if (!core->enableMouse(mouseEnabled)) throw std::runtime_error("Mouse connection failed");
         if (core->diskPath) {
+            if (platform==98 && machineText(configuration,"startup_cd_rom","") != core->diskPath(2))
+                throw std::runtime_error("CD-ROM could not be mounted");
             std::array<std::string, 2> expected{initialFloppyA, initialFloppyB};
             for (int drive = 0; drive < 2; drive++) {
                 const char* actual = core->diskPath(drive);
@@ -418,6 +415,18 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         }
         startState.store(2);
         unsigned lastMouseReads = core->mouseReads ? core->mouseReads() : 0;
+        auto advance = [&] {
+            input.frame(*core,shortDirections);
+            editor.tick();
+            diagnostics.frame();
+            core->frame();
+            editor.tick();
+            if (core->mouseReads) {
+                unsigned reads=core->mouseReads();
+                if (reads!=lastMouseReads) guestMouseActive.store(true);
+                lastMouseReads=reads;
+            }
+        };
         auto next = std::chrono::steady_clock::now();
         auto lastFlush = next;
         while (!stopping.load()) {
@@ -520,6 +529,16 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                     message(result.empty() ? (command.type==SaveState ? "State saved" : "State loaded") : result.c_str());
                     next=std::chrono::steady_clock::now(); break;
                 }
+                case Inspect: {
+                    if (command.a==1 && (!paused.load() || stateBroken)) {
+                        command.result->set_value("Step unavailable");
+                        break;
+                    }
+                    if (command.a==1) { lastVideo={}; advance(); }
+                    if (command.a==2) diagnostics.clear();
+                    command.result->set_value(diagnostics.capture(core,uint32_t(command.b),command.c));
+                    break;
+                }
                 case MemoryEdit: {
                     std::string result;
                     if (!paused.load() && command.a != 0 && command.a != 6 && command.a != 7)
@@ -541,15 +560,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 wake.wait_until(lock, next, [] { return stopping.load() || !commands.empty(); });
                 continue;
             }
-            input.frame(*core, shortDirections);
-            editor.tick();
-            core->frame();
-            editor.tick();
-            if (core->mouseReads) {
-                unsigned reads = core->mouseReads();
-                if (reads != lastMouseReads) guestMouseActive.store(true);
-                lastMouseReads = reads;
-            }
+            advance();
             now = std::chrono::steady_clock::now();
             if (now - lastFlush > std::chrono::seconds(2)) {
                 if (!core->flush()) message("Disk write failed");
@@ -746,11 +757,13 @@ std::string memory(int action, std::vector<int64_t> numbers) {
     return request({MemoryEdit,action,0,0,{},nullptr,std::move(numbers)});
 }
 void cancelSearch(bool cancel) { MemoryEditor::cancelSearch(cancel); }
+std::string debug(int action,uint32_t address,int bank) {
+    return request({Inspect,action,int(address),bank});
+}
 std::string dosTrace() {
-    std::lock_guard<std::mutex> lock(statusMutex);
-    std::string result;
-    for (const auto& line : dosLog) result += line + "\n";
-    return result;
+    const auto report=debug(0,0,-1);
+    auto at=report.rfind('\f');
+    return at==std::string::npos ? std::string() : report.substr(at+1);
 }
 std::string statusText() { std::lock_guard<std::mutex> lock(statusMutex); return status; }
 std::string errorText() { std::lock_guard<std::mutex> lock(statusMutex); return startupError; }

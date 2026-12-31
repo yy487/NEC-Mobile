@@ -119,6 +119,12 @@ struct RuntimeDisksView: View {
                 }
             }
             if session.game.platform == 98 {
+                if let disc = session.game.optical {
+                    Section("CD-ROM · 只读") {
+                        Text(disc.label)
+                        Text("在游戏的「启动环境与盘位」中更换光盘，重新启动后生效。").font(.caption)
+                    }
+                }
                 Button("新建并保存 1.2 MB 存档盘") {
                     let game = session.game
                     session.store.perform("正在创建存档盘…", operation: { var fresh = try session.store.files.find(game.id, platform: game.platform); _ = try session.store.files.addBlank(&fresh); return fresh.media }) { session.game.media = $0 }
@@ -135,6 +141,7 @@ struct InputSettingsView: View {
             Picker("轻触确认键", selection: $session.game.input.tap) { Text("Enter").tag(13); Text("空格").tag(32) }
             Toggle("滑动使用小键盘 2 / 4 / 6 / 8", isOn: $session.game.input.keypad)
             Picker("鼠标速度", selection: $session.game.input.mouseSpeed) { Text("慢速").tag(0.6); Text("标准").tag(1.0); Text("快速").tag(1.6) }
+            Text("光盘游戏首次检测到鼠标时自动启用触控板，手选模式和预设优先。使用外接鼠标时，点击画面捕获。中键、Ctrl+H 或屏幕上的释放按钮可退出。").font(.caption)
             Section("操作预设") {
                 ForEach(session.store.files.schema.presets) { preset in
                     Button(preset.title + (session.game.input.preset == preset.id ? " · 已选" : session.suggestedPreset == preset.id ? " · 本游戏建议" : "")) {

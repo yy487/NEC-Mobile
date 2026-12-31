@@ -37,7 +37,7 @@ add_executable(NECMobile MACOSX_BUNDLE ${SWIFT_SOURCES} ${BRIDGE_SOURCES}
 target_include_directories(NECMobile PRIVATE Native ${REPO}/native ${REPO}/third_party/fatfs)
 target_compile_options(NECMobile PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
 target_link_libraries(NECMobile PRIVATE necmedia "-framework UIKit" "-framework SwiftUI" "-framework Metal" "-framework SceneKit"
-    "-framework QuartzCore" "-framework AVFoundation" "-framework AudioToolbox" z)
+    "-framework QuartzCore" "-framework AVFoundation" "-framework AudioToolbox" "-framework GameController" z)
 add_dependencies(NECMobile pc88 pc98 np2Apple)
 set_target_properties(NECMobile PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_LIST_DIR}/Info.plist

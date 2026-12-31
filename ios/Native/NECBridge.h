@@ -4,6 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *aspect;
 @property(nonatomic) CGFloat magnification;
 @property(nonatomic) CGPoint pan;
+@property(nonatomic) NSInteger crtMode;
 - (void)render;
 - (nullable NSData *)snapshotPNG;
 @end
@@ -35,6 +36,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)memory:(NSInteger)action numbers:(NSArray<NSNumber *> *)numbers;
 + (void)cancelSearch:(BOOL)cancel;
 + (NSData *)dosTrace;
++ (NSData *)debugSnapshot:(NSInteger)action address:(uint32_t)address bank:(NSInteger)bank NS_SWIFT_NAME(debugSnapshot(_:address:bank:));
++ (NSInteger)cdTracks:(NSString *)cue NS_SWIFT_NAME(cdTracks(_:));
 + (BOOL)sessionActive;
 + (int64_t)mediaLength:(NSString *)path;
 + (nullable NSData *)mediaHeader:(NSString *)path offset:(int64_t)offset length:(NSInteger)length;

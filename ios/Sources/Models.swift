@@ -42,6 +42,11 @@ struct Game: Codable, Identifiable {
     var favorite: Bool?
     var category: String?
     var media: [DiskImage] = []
+    var cds: [OpticalDisc]?
+    var cd: String?
+    var crtMode: Int?
+    var discs: [OpticalDisc] { cds ?? [] }
+    var optical: OpticalDisc? { discs.first { $0.cue == cd } }
     var floppyA: DiskRef?; var floppyB: DiskRef?; var hardDisk: DiskRef?
     var bootDevice = "auto"
     var mode = 0
@@ -68,7 +73,14 @@ struct Game: Codable, Identifiable {
     var lastPlaySession = ""
     var lastPlayMillis: Int64 = 0
     var mediaType: Int { let h = media.contains(where: \.hard), f = media.contains { !$0.hard }; return h && f ? 3 : h ? 2 : 1 }
-    var mediaInfo: String { ["", "软盘", "硬盘", "混合介质"][mediaType] + " · " + Set(media.map { ($0.file as NSString).pathExtension.uppercased() }).sorted().joined(separator: " / ") + (media.reduce(0, { $0 + $1.titles.count }) > 1 ? " · \(media.reduce(0, { $0 + $1.titles.count })) 张盘" : "") }
+    var mediaInfo: String {
+        let formats = Set(media.map { ($0.file as NSString).pathExtension.uppercased() }).sorted()
+        let count = media.reduce(0) { $0 + $1.titles.count }
+        var text = ["", "软盘", "硬盘", "混合介质"][mediaType] + " · " + formats.joined(separator: " / ")
+        if count > 1 { text += " · \(count) 张盘" }
+        if !discs.isEmpty { text += " · CD-ROM × \(discs.count)" }
+        return text
+    }
     func disk(_ ref: DiskRef?) -> DiskImage? { media.first { $0.file == ref?.file } }
     func label(_ ref: DiskRef?) -> String { guard let ref = ref, let disk = disk(ref) else { return "空" }; return disk.label(ref.index) }
 }

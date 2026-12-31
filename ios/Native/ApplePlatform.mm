@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <vector>
+#include "crt_filter.h"
 
 static AVAudioEngine *audioEngine;
 static AVAudioSourceNode *sourceNode;
@@ -56,6 +58,7 @@ std::string necAppleCorePath(int platform) {
     id<MTLTexture> _texture;
     std::mutex _frameMutex;
     NSData *_frame;
+    std::vector<uint32_t> _filtered;
     unsigned _frameWidth, _frameHeight;
     std::atomic<bool> _scheduled;
 }
@@ -72,7 +75,14 @@ static __weak NECDisplayView *display;
         CAMetalLayer *layer = (CAMetalLayer *)self.layer; layer.device = _device; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.framebufferOnly = YES;
         layer.contentsScale = self.contentScaleFactor;
         layer.opaque = YES; self.backgroundColor = UIColor.blackColor;
-        NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\nstruct V{float4 p[[position]];float2 uv;};vertex V vertexMain(uint i[[vertex_id]]){float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};V v;v.p=float4(p[i],0,1);v.uv=float2((p[i].x+1)*.5,1-(p[i].y+1)*.5);return v;}fragment float4 fragmentMain(V v[[stage_in]],texture2d<float> t[[texture(0)]]){constexpr sampler s(filter::nearest,address::clamp_to_edge);return t.sample(s,v.uv);}";
+        NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
+            @"struct V{float4 p[[position]];float2 uv;};"
+            @"vertex V vertexMain(uint i[[vertex_id]]){float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};"
+            @"V v;v.p=float4(p[i],0,1);v.uv=float2((p[i].x+1)*.5,1-(p[i].y+1)*.5);return v;}"
+            @"fragment float4 fragmentMain(V v[[stage_in]],texture2d<float> t[[texture(0)]],constant uint &filtered[[buffer(0)]]){"
+            @"constexpr sampler sharp(filter::nearest,address::clamp_to_edge);"
+            @"constexpr sampler linearSample(filter::linear,address::clamp_to_edge);"
+            @"return filtered!=0 ? t.sample(linearSample,v.uv) : t.sample(sharp,v.uv);}";
         NSError *error = nil; id<MTLLibrary> library = [_device newLibraryWithSource:shader options:nil error:&error];
         MTLRenderPipelineDescriptor *pipeline = [[MTLRenderPipelineDescriptor alloc] init];
         pipeline.vertexFunction = [library newFunctionWithName:@"vertexMain"]; pipeline.fragmentFunction = [library newFunctionWithName:@"fragmentMain"];
@@ -92,11 +102,22 @@ static __weak NECDisplayView *display;
     NSData *frame; unsigned width, height;
     { std::lock_guard<std::mutex> lock(_frameMutex); frame = _frame; width = _frameWidth; height = _frameHeight; }
     if (!frame || !width || !height) return;
-    if (!_texture || _texture.width != width || _texture.height != height) {
-        MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:width height:height mipmapped:NO];
+    // Only the upload buffer is filtered. Keep the original frame and
+    // geometry for screenshots, input, aspect correction and integer zoom.
+    uint32_t filter = crt::mode(int(self.crtMode));
+    unsigned tw=width, th=height;
+    const void *upload=frame.bytes;
+    if (filter) {
+        tw*=2; th*=2;
+        _filtered.resize(size_t(tw)*th);
+        crt::render(static_cast<const uint32_t *>(frame.bytes),width,height,_filtered.data(),tw,filter);
+        upload=_filtered.data();
+    }
+    if (!_texture || _texture.width != tw || _texture.height != th) {
+        MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:tw height:th mipmapped:NO];
         descriptor.usage = MTLTextureUsageShaderRead; _texture = [_device newTextureWithDescriptor:descriptor];
     }
-    [_texture replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:frame.bytes bytesPerRow:width * 4];
+    [_texture replaceRegion:MTLRegionMake2D(0,0,tw,th) mipmapLevel:0 withBytes:upload bytesPerRow:tw * 4];
     CAMetalLayer *layer = (CAMetalLayer *)self.layer; id<CAMetalDrawable> drawable = [layer nextDrawable]; if (!drawable) return;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor]; pass.colorAttachments[0].texture = drawable.texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear; pass.colorAttachments[0].storeAction = MTLStoreActionStore; pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,1);
@@ -112,6 +133,7 @@ static __weak NECDisplayView *display;
     const double x = std::clamp<double>(_pan.x*self.contentScaleFactor,-limitX,limitX);
     const double y = std::clamp<double>(_pan.y*self.contentScaleFactor,-limitY,limitY);
     [encoder setViewport:MTLViewport{(availableW-w)/2+x,(availableH-h)/2+y,w,h,0,1}];
+    [encoder setFragmentBytes:&filter length:sizeof(filter) atIndex:0];
     [encoder setRenderPipelineState:_pipeline]; [encoder setFragmentTexture:_texture atIndex:0]; [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding]; [command presentDrawable:drawable]; [command commit];
 }

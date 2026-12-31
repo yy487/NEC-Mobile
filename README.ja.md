@@ -4,11 +4,9 @@
 
 PC-88 と PC-98 のゲームを Android、iPhone、iPad で遊ぶためのエミュレーターです。M88 の PC-88 コアと NP2kai の PC-98 コアを一つのアプリに組み込み、ゲームライブラリ、リソース、マシン設定をプラットフォームごとに管理します。
 
-現在のバージョンは **0.26.9**。Android 版は **Android 8.0 以降の ARM64 端末**、Apple 版は **iOS / iPadOS 15 以降の ARM64 端末**に対応しています。
+このブランチは **iOS 1.2.0（26）** 用です。**iOS / iPadOS 15 以降の ARM64 端末**に対応しています。PC-98 の起動ディスクと CUE/BIN 形式の CD-ROM の自動設定、Debug パネル、外付けマウスのキャプチャ、CRT フィルターを追加しました。[iOS 版の説明](ios/README.md)をご覧ください。
 
-- Android APK `NEC-Mobile-0.26.9-arm64.apk`
 - iPhone / iPad 用 `NEC-Mobile-iOS-unsigned.ipa`（個人署名後にインストール）
-- ソースコード一式 `NEC-Mobile-0.26.9-sources.zip`
 
 ## 主な機能
 

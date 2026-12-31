@@ -2,6 +2,11 @@ import UIKit
 
 final class TouchDisplay: NECDisplayView {
     weak var session: PlayerSession?
+    weak var controller: UIViewController?
+    private lazy var pointer = GamePointer(self)
+    private var shortcut = false
+    var inputInUse: Bool { !points.isEmpty || hardwareMouse || pointer.captured || (session?.allButtons ?? 0) != 0 }
+    func releasePointer() { pointer.release(); hoverPoint = nil }
     private var points: [ObjectIdentifier: CGPoint] = [:]
     private var originals: [ObjectIdentifier: CGPoint] = [:]
     private var primary: ObjectIdentifier?
@@ -26,21 +31,29 @@ final class TouchDisplay: NECDisplayView {
     }
     required init?(coder: NSCoder) { return nil }
     override var canBecomeFirstResponder: Bool { true }
-    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { becomeFirstResponder() } }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { _ = pointer; becomeFirstResponder() }
+        else { releasePointer() }
+    }
     func cancelInput() {
+        releasePointer()
         hold?.cancel(); hold = nil
         if held { NECBridge.key(direction, down: false) }
         points.removeAll(); originals.removeAll(); primary = nil; fingers = 0; moved = false; dragging = false; direction = 0; held = false; x = 0; y = 0; remainderX = 0; remainderY = 0
-        session?.gestureButtons = 0; NECBridge.mouseX(0, y: 0, buttons: session?.mouseButtons ?? 0)
+        session?.hardwareButtons = 0; session?.gestureButtons = 0
+        NECBridge.mouseX(0, y: 0, buttons: session?.mouseButtons ?? 0)
         hardwareMouse = false; hoverPoint = nil
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let session = session, session.interactive else { return }
         becomeFirstResponder()
         if session.mouseMode && touches.contains(where: { $0.type == .indirectPointer }) {
+            let button = event?.buttonMask.contains(.secondary) == true ? 2 : 1
+            if pointer.captured || pointer.capture(held: button) { return }
             hardwareMouse = true; hoverPoint = touches.first?.location(in: self)
-            session.gestureButtons = event?.buttonMask.contains(.secondary) == true ? 2 : 1
-            NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons | session.gestureButtons); return
+            session.hardwareButtons = button
+            session.sendMouse(); return
         }
         if points.isEmpty { cancelInput(); began = ProcessInfo.processInfo.systemUptime }
         for touch in touches { let id = ObjectIdentifier(touch), point = touch.location(in: self); points[id] = point; originals[id] = point; if primary == nil { primary = id }; fingers += 1 }
@@ -83,8 +96,9 @@ final class TouchDisplay: NECDisplayView {
         }
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if hardwareMouse, let point = touches.first?.location(in: self), let old = hoverPoint, let session = session {
-            NECBridge.mouseX(Int((point.x-old.x)*640/max(1,bounds.width)), y: Int((point.y-old.y)*400/max(1,bounds.height)), buttons: session.mouseButtons | session.gestureButtons); hoverPoint = point; return
+        if pointer.captured && touches.contains(where: { $0.type == .indirectPointer }) { return }
+        if hardwareMouse, let point = touches.first?.location(in: self), let old = hoverPoint {
+            pointer.move(Double(point.x-old.x), Double(point.y-old.y)); hoverPoint = point; return
         }
         for touch in touches { move(touch) }
         guard points.count == 2, moved, let a = points.keys.first, let b = points.keys.first(where: { $0 != a }),
@@ -102,7 +116,10 @@ final class TouchDisplay: NECDisplayView {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let session = session else { cancelInput(); return }
-        if hardwareMouse { session.gestureButtons = 0; NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons); hardwareMouse = false; hoverPoint = nil; return }
+        if touches.contains(where: { $0.type == .indirectPointer }) && session.mouseMode {
+            if hardwareMouse { session.hardwareButtons = 0; session.sendMouse(); hardwareMouse = false; hoverPoint = nil }
+            return
+        }
         for touch in touches { move(touch); points.removeValue(forKey: ObjectIdentifier(touch)) }
         guard points.isEmpty else { return }
         hold?.cancel()
@@ -112,11 +129,14 @@ final class TouchDisplay: NECDisplayView {
         }
         cancelInput()
     }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelInput() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if pointer.captured && touches.allSatisfy({ $0.type == .indirectPointer }) { return }
+        cancelInput()
+    }
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
         let point = recognizer.location(in: self)
-        if let previous = hoverPoint, !hardwareMouse, session?.mouseMode == true, session?.interactive == true {
-            NECBridge.mouseX(Int((point.x - previous.x) * 640 / max(1, bounds.width)), y: Int((point.y - previous.y) * 400 / max(1, bounds.height)), buttons: session?.mouseButtons ?? 0)
+        if let previous = hoverPoint, !hardwareMouse, !pointer.captured, recognizer.state == .changed {
+            pointer.move(Double(point.x - previous.x), Double(point.y - previous.y))
         }
         hoverPoint = recognizer.state == .ended ? nil : point
     }
@@ -132,8 +152,21 @@ final class TouchDisplay: NECDisplayView {
     }
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         guard session?.interactive == true else { super.pressesBegan(presses, with: event); return }
-        for press in presses { if let key = press.key, let code = code(key) { NECBridge.key(code, down: true) } }
+        for press in presses {
+            guard let key = press.key, let code = code(key) else { continue }
+            if code == 104 && key.modifierFlags.contains(.control) && session?.mouseMode == true {
+                if !shortcut {
+                    if pointer.captured { releasePointer() } else { pointer.capture() }
+                    shortcut = true
+                }
+            } else { NECBridge.key(code, down: true) }
+        }
     }
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { for press in presses { if let key = press.key, let code = code(key) { NECBridge.key(code, down: false) } } }
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { NECBridge.releaseKeys() }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        for press in presses {
+            guard let key = press.key, let code = code(key) else { continue }
+            if code == 104 && shortcut { shortcut = false } else { NECBridge.key(code, down: false) }
+        }
+    }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { shortcut = false; NECBridge.releaseKeys() }
 }

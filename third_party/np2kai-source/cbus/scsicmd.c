@@ -157,6 +157,14 @@ BRESULT scsicmd_send(void) {
 
 // ---- BIOS から
 
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+extern int necmobile_cd_enabled(void);
+extern unsigned necmobile_scsi_cd(const UINT8*,UINT8*,UINT);
+static int nec_optical_target(REG8 id) {
+    return id==0 && necmobile_cd_enabled() && sxsi_getdevtype(0x20)==SXSIDEV_NC;
+}
+#endif
+
 static const UINT8 stat2ret[16] = {
 				0x40, 0x00, 0x10, 0x00,
 				0x20, 0x00, 0x10, 0x00,
@@ -169,6 +177,14 @@ static REG8 bios1bc_seltrans(REG8 id) {
 	REG8	ret;
 
 	MEMR_READS(CPU_DS, CPU_DX, cdb, 16);
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+    if (nec_optical_target(id)) {
+        unsigned status=cdb[0] ? 2 : necmobile_scsi_cd(cdb+4,scsiio.data,sizeof(scsiio.data));
+        if (!status && (cdb[1]&0x0c)==4) MEMR_WRITES(CPU_ES,CPU_BX,scsiio.data,CPU_CX);
+        MEMR_WRITE8(CPU_DS,CPU_DX+17,(UINT8)status);
+        return 0x16;
+    }
+#endif
 	scsiio.reg[SCSICTR_TARGETLUN] = cdb[0];
 	if ((cdb[1] & 0x0c) == 0x08) {			// OUT
 		MEMR_READS(CPU_ES, CPU_BX, scsiio.data, CPU_CX);
@@ -212,6 +228,13 @@ void scsicmd_bios(void) {
 				break;
 
 			case 0x07:		// Select Without AMN
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+                if (nec_optical_target(dstid)) {
+                    scsiio.phase=SCSIPH_COMMAND;
+                    stat=0x8a;
+                    break;
+                }
+#endif
 				stat = scsicmd_select(dstid);
 				break;
 
@@ -235,6 +258,13 @@ void scsicmd_bios(void) {
 		}
 		else {
 			switch(cmd) {
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+                case 0x18: /* MODE SELECT parameter block */
+                    if (!nec_optical_target(dstid)) { stat=0x42; break; }
+                    scsiio.phase=SCSIPH_STATUS;
+                    stat=0x8b;
+                    break;
+#endif
 				case 0x19:		// Data In
 					MEMR_WRITES(CPU_ES, CPU_BX, scsiio.data, CPU_CX);
 					scsiio.phase = SCSIPH_STATUS;
@@ -242,11 +272,33 @@ void scsicmd_bios(void) {
 					break;
 
 				case 0x1a:		// Transfer command
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+                    if (nec_optical_target(dstid)) {
+                        UINT8 op;
+                        memset(scsiio.cmd,0,sizeof(scsiio.cmd));
+                        MEMR_READS(CPU_ES,CPU_BX,scsiio.cmd,MIN(CPU_CX,sizeof(scsiio.cmd)));
+                        op=scsiio.cmd[0];
+                        scsiio.reg[SCSICTR_STATUS]=(UINT8)necmobile_scsi_cd(scsiio.cmd,scsiio.data,sizeof(scsiio.data));
+                        switch(op) {
+                            case 0x03: case 0x08: case 0x12: case 0x1a: case 0x25:
+                            case 0x28: case 0x42: case 0x43: case 0xa8:
+                                scsiio.phase=SCSIPH_DATAIN; stat=0x89; break;
+                            case 0x15:
+                                scsiio.phase=SCSIPH_DATAOUT; stat=0x88; break;
+                            default:
+                                scsiio.phase=SCSIPH_STATUS; stat=0x8b; break;
+                        }
+                        break;
+                    }
+#endif
 					MEMR_READS(CPU_ES, CPU_BX, scsiio.cmd, 12);
 					stat = scsicmd_cmd(dstid);
 					break;
 
 				case 0x1b:		// Status In
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+                    if (nec_optical_target(dstid) && CPU_CX) MEMR_WRITE8(CPU_ES,CPU_BX,scsiio.reg[SCSICTR_STATUS]);
+#endif
 					scsiio.phase = SCSIPH_MSGIN;
 					stat = 0x8f;
 					break;

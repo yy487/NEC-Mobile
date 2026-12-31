@@ -3,7 +3,7 @@ import Combine
 import UIKit
 import AVFoundation
 
-enum PlayerPanel: String, Identifiable { case menu, states, history, disks, input, keyboard, sound, display, memory, diagnostics, tools; var id: String { rawValue } }
+enum PlayerPanel: String, Identifiable { case menu, states, history, disks, input, keyboard, sound, display, memory, diagnostics, debug, tools; var id: String { rawValue } }
 final class PlayerSession: ObservableObject, Identifiable {
     let id = UUID()
     unowned let store: LibraryStore
@@ -13,9 +13,18 @@ final class PlayerSession: ObservableObject, Identifiable {
     @Published var closing = false
     @Published var userPaused = false { didSet { applyPause() } }
     @Published var foreground = true { didSet { applyPause(); if !foreground { saveAutomatic() } } }
-    @Published var panel: PlayerPanel? { didSet { applyPause() } }
-    @Published var keyboardVisible = false
-    @Published var toolsExpanded = false
+    @Published var panel: PlayerPanel? {
+        didSet {
+            if panel != .debug && debugLive { debugLive = false }
+            applyPause()
+        }
+    }
+    @Published var debugLive = false { didSet { applyPause() } }
+    @Published var previewingCRT = false { didSet { applyPause() } }
+    @Published var keyboardVisible = false { didSet { if keyboardVisible { releasePointer() } } }
+    @Published var toolsExpanded = false { didSet { if toolsExpanded { releasePointer() } } }
+    @Published var pointerCaptured = false
+    private var detectCDMouse = false
     @Published var message = "正在准备游戏…"
     @Published var error: String?
     @Published var elapsed: Int64 = 0
@@ -59,8 +68,23 @@ final class PlayerSession: ObservableObject, Identifiable {
     private let playSession = UUID().uuidString
     var cancelTouches: (() -> Void)?
     weak var display: NECDisplayView?
+    func releasePointer() { (display as? TouchDisplay)?.releasePointer() }
+    var hardwareButtons = 0
     var mouseButtons = 0
     var gestureButtons = 0
+    var allButtons: Int { mouseButtons | gestureButtons | hardwareButtons }
+    func sendMouse(_ x: Int = 0, _ y: Int = 0) {
+        if interactive { NECBridge.mouseX(x, y: y, buttons: allButtons) }
+    }
+    var crt: Int { min(2, max(0, game.crtMode ?? 0)) }
+    func changeCRT(_ value: Int) {
+        game.crtMode = value
+        let current = game
+        store.queue.async {
+            do { try self.store.files.update(current.id, platform: current.platform) { $0.crtMode = value } }
+            catch { DispatchQueue.main.async { self.error = error.localizedDescription } }
+        }
+    }
     var mouseMode: Bool {
         if game.input.mode == "auto" { return store.files.schema.presets.first { $0.id == game.input.preset }?.mouse ?? (game.input.last == "mouse") }
         return game.input.mode == "mouse"
@@ -73,9 +97,12 @@ final class PlayerSession: ObservableObject, Identifiable {
         if game.platform == 88 && ["カサブランカに愛を", "casablanca"].contains(title) { return "text" }
         return nil
     }
-    var interactive: Bool { ready && !appliedPause && !busy && !closing }
+    var interactive: Bool { ready && !appliedPause && !busy && !closing && panel == nil && !previewingCRT }
+    var canInspect: Bool { ready && foreground && !busy && !autoSaving && !closing && !audioInterrupted && panel == .debug }
+    func stepped() { revision += 1; everRunning = true }
     init(store: LibraryStore, game: Game, restoreSlot: Int?) {
         self.store = store; self.game = game; restoredSlot = restoreSlot
+        detectCDMouse = game.played == nil && game.input.mode == "auto" && game.input.preset.isEmpty && game.optical != nil
         rewindEnabled = UserDefaults.standard.bool(forKey: "rewind." + game.id)
     }
     deinit { timer?.invalidate(); observers.forEach { NotificationCenter.default.removeObserver($0) } }
@@ -137,13 +164,30 @@ final class PlayerSession: ObservableObject, Identifiable {
         elapsed = Int64((accumulated + (runningSince.map { max(0, now - $0) } ?? 0)) * 1000)
     }
     func applyPause() {
-        let paused = userPaused || !foreground || panel != nil || busy || autoSaving || !ready || closing || audioInterrupted
-        if paused { cancelTouches?(); mouseButtons = 0; gestureButtons = 0; modifiers.removeAll() }
+        let hold = panel == .debug ? !debugLive : (userPaused || panel != nil)
+        let paused = hold || previewingCRT || !foreground || busy || autoSaving || !ready || closing || audioInterrupted
+        if paused {
+            mouseButtons = 0; gestureButtons = 0; hardwareButtons = 0
+            cancelTouches?(); modifiers.removeAll()
+        }
         if ready && paused != appliedPause { NECBridge.pause(paused); if !paused { revision += 1; everRunning = true } }
-        appliedPause = paused; updateTime(!paused)
+        appliedPause = paused; updateTime(!paused && panel == nil)
     }
     private func tick() {
         guard !closing else { return }; updateTime(interactive)
+        if detectCDMouse && interactive && game.optical != nil && NECBridge.mouseActive() {
+            if game.input.mode != "auto" || !game.input.preset.isEmpty || mouseMode { detectCDMouse = false }
+            else if let surface = display as? TouchDisplay, !surface.inputInUse && !toolsExpanded && !keyboardVisible {
+                detectCDMouse = false
+                cancelTouches?(); NECBridge.releaseKeys()
+                game.input.last = "mouse"; persistInput()
+                let hint = "已检测到鼠标 · 轻触左击，双指右击"
+                message = hint
+                DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
+                    if self?.message == hint { self?.message = "" }
+                }
+            }
+        }
         mouseSuggested = !mouseMode && game.input.mode == "auto" && game.input.preset.isEmpty && suggestedPreset == nil && (game.mouseSuggestion == true || NECBridge.mouseActive())
         let warning = NECBridge.takeWarning(); if !warning.isEmpty { message = warning == "Sound BIOS ROM missing" ? "需要声卡 BIOS 的游戏请导入 sound86.rom 或 sound.rom" : warning }
         if ProcessInfo.processInfo.systemUptime - lastCheckpoint >= 60 { lastCheckpoint = ProcessInfo.processInfo.systemUptime; checkpoint() }
@@ -187,6 +231,7 @@ final class PlayerSession: ObservableObject, Identifiable {
         store.queue.async { try? self.store.files.update(game.id, platform: game.platform) { $0.input = input } }
     }
     func toggleInput() {
+        detectCDMouse = false
         cancelTouches?(); NECBridge.releaseKeys(); game.input.last = mouseMode ? "keys" : "mouse"; game.input.mode = game.input.last; persistInput()
     }
     func saveAutomatic() {
@@ -268,7 +313,7 @@ final class PlayerSession: ObservableObject, Identifiable {
             }
         })
     }
-    func clickMouse(_ mask: Int) { NECBridge.mouseX(0, y: 0, buttons: mouseButtons | gestureButtons | mask); NECBridge.mouseX(0, y: 0, buttons: mouseButtons | gestureButtons) }
+    func clickMouse(_ mask: Int) { NECBridge.mouseX(0, y: 0, buttons: allButtons | mask); sendMouse() }
     func stop(save: Bool = true) {
         guard !closing else { return }; closing = true; applyPause(); timer?.invalidate(); checkpoint(); let game = game, revision = revision, running = ready && everRunning
         let preview = save && running ? display?.snapshotPNG() : nil

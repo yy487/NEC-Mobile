@@ -29,6 +29,7 @@ final class LibraryFiles {
         guard fileManager.fileExists(atPath: path.path) else { return [] }
         let result = try JSONDecoder().decode([Game].self, from: Data(contentsOf: path))
         for game in result {
+            try game.checkDiscIndex()
             guard UUID(uuidString: game.id) != nil, game.platform == platform, game.media.allSatisfy({ ($0.file as NSString).lastPathComponent == $0.file && !$0.file.contains("/") && !$0.file.contains("\\") }) else { throw NECError(message: "游戏记录无效") }
         }
         return result
@@ -37,6 +38,7 @@ final class LibraryFiles {
         guard let game = try list(platform).first(where: { $0.id == id }) else { throw NECError(message: "找不到游戏记录") }; return game
     }
     func save(_ value: Game) throws {
+        try value.checkDiscIndex()
         var game = value; game.name = game.name.trimmingCharacters(in: .whitespacesAndNewlines)
         game.category = game.category?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !game.name.isEmpty, game.name.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") }
@@ -50,6 +52,8 @@ final class LibraryFiles {
         merged.lastPlaySession = latest.lastPlaySession; merged.lastPlayMillis = latest.lastPlayMillis
         merged.lastMachineInfo = latest.lastMachineInfo; merged.firmwareRevision = latest.firmwareRevision
         merged.input = latest.input
+        merged.crtMode = latest.crtMode
+        merged.cds = latest.cds
         merged.compatibility = latest.compatibility
         merged.media = latest.media.map { disk in
             var result = disk; if let name = edited.media.first(where: { $0.file == disk.file })?.name { result.name = name }; return result
@@ -106,6 +110,8 @@ final class LibraryFiles {
         return result
     }
     func validate(_ game: Game, restoring: Bool = false) throws {
+        try game.checkDiscIndex()
+        try game.optical?.validate(in: directory(game))
         for ref in [game.floppyA, game.floppyB, game.hardDisk] { _ = try path(game, ref) }
         guard game.floppyA == nil || game.floppyA != game.floppyB else { throw NECError(message: "同一内嵌盘不能同时装入 A、B") }
         guard game.platform == 98 || game.hardDisk == nil else { throw NECError(message: "PC-88 使用软盘启动") }
@@ -139,17 +145,24 @@ final class LibraryFiles {
         }
         return supported98.contains(ext) ? ext : nil
     }
-    func importImages(_ sources: [URL], platform: Int, title: String?, appendingTo gameID: String? = nil) throws -> Game {
+    func importImages(_ sources: [URL], platform: Int, title: String?, appendingTo gameID: String? = nil, folder: URL? = nil) throws -> Game {
         var game = Game(name: title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? sources.first?.deletingPathExtension().lastPathComponent ?? "游戏", platform: platform)
         if let id = gameID { game = try find(id, platform: platform) }
         guard !game.name.isEmpty, game.name.count <= 80 else { throw NECError(message: "游戏名称需为 1–80 个字符") }
+        let optical = try OpticalImport(platform == 98 ? sources : [], folder: folder)
+        let firstDisc = game.discs.isEmpty && !optical.used.isEmpty
         let destination = directory(game); try fileManager.createDirectory(at: destination.appendingPathComponent("media"), withIntermediateDirectories: true)
         let previousNames = Set(game.media.map { $0.name.lowercased() })
         var added: [URL] = []
         var total: Int64 = 0
         do {
-            for source in sources {
+            try optical.install(destination, game: &game, added: &added, total: &total)
+            for source in sources where !optical.used.contains(source) {
                 let ext = source.pathExtension.lowercased()
+                if platform == 98 && ext == "bin" && byteSize(source) > 16 << 20 {
+                    if !optical.used.isEmpty { continue }
+                    throw NECError(message: "发现较大的 BIN，请同时选择引导盘、CUE 和全部配套 BIN")
+                }
                 let diskType = try Self.diskExtension(source, platform: platform)
                 if gameID != nil && (diskType == nil || previousNames.contains(source.lastPathComponent.lowercased())) { continue }
                 let cover = ["png", "jpg", "jpeg", "webp"].contains(ext) && ["cover", "folder", "front", "title"].contains(source.deletingPathExtension().lastPathComponent.lowercased())
@@ -184,15 +197,15 @@ final class LibraryFiles {
                 if platform == 98 {
                     let analysis = DiskInventory(game: game, files: self)
                     analysis.apply(to: &game)
-                    if game.startupReady == false && game.played == nil && (game.startupPolicy ?? "auto") == "auto" {
+                    if (game.startupReady == false || firstDisc) && game.played == nil && (game.startupPolicy ?? "auto") == "auto" {
                         do { try prepareBoot(&game, entry: "", source: "", inventory: analysis) }
-                        catch { game.startupHint = error.localizedDescription }
+                        catch { game.startupReady = false; game.startupHint = error.localizedDescription }
                     }
                 }
                 try save(game)
                 return game
             }
-            guard !game.media.isEmpty else { throw NECError(message: "没有找到当前平台支持的镜像") }
+            guard !game.media.isEmpty else { throw NECError(message: game.discs.isEmpty ? "没有找到当前平台支持的镜像" : "请把带 CD-ROM 驱动的引导软盘或硬盘一起导入") }
             game.media.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             let soft = game.media.filter { !$0.hard }
             game.hardDisk = game.media.first(where: \.hard).map { DiskRef(file: $0.file) }
@@ -275,6 +288,7 @@ final class LibraryFiles {
         if game.platform == 98 {
             settings["startup_floppy_a"] = try path(game, game.floppyA); settings["startup_floppy_b"] = try path(game, game.floppyB)
             settings["startup_hard_disk"] = try path(game, game.hardDisk); settings["startup_boot_device"] = game.bootDevice; settings["startup_font"] = game.font
+            settings["startup_cd_rom"] = game.optical?.path ?? ""
         }
         if settings["midi_enabled"] == "ON" {
             let custom = UserDefaults.standard.string(forKey: "soundfont").map { root.appendingPathComponent("midi/\($0)") }
@@ -304,6 +318,8 @@ final class LibraryFiles {
         }
         result.floppyA = try ref(saved.first, saved.firstIndex); result.floppyB = try ref(saved.second, saved.secondIndex)
         result.hardDisk = try ref(saved.configuration["host_hard_disk"] ?? "", 0); result.bootDevice = saved.configuration["startup_boot_device"] ?? "auto"
+        result.cd = try game.savedDisc(saved.configuration["startup_cd_rom"])
+        try result.optical?.validate(in: directory(game))
         return result
     }
     func importResource(_ source: URL, platform: Int, game: Game? = nil) throws {

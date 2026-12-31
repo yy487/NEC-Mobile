@@ -31,6 +31,13 @@ extension LibraryFiles {
             let games = try list(platform)
             for game in games {
                 let dir=directory(game); owners[dir.standardizedFileURL]="PC-\(platform) · \(game.name)"
+                for disc in game.discs {
+                    for file in disc.members {
+                        let key = dir.appendingPathComponent("cd/" + file).standardizedFileURL
+                        names[key] = disc.name + (file == disc.cue ? " · CUE" : " · BIN")
+                        protected[key] = "只读光盘的一部分"
+                    }
+                }
                 for disk in game.media {
                     let use = (game.floppyA?.file==disk.file ? " · 默认 A" : "") + (game.floppyB?.file==disk.file ? " · 默认 B" : "") + (game.hardDisk?.file==disk.file ? " · 默认硬盘" : "")
                     let key = mediaURL(game,disk).standardizedFileURL
@@ -84,6 +91,7 @@ extension LibraryFiles {
             else {
                 count=Int64(meta.fileSize ?? 0)
                 if path.contains("/media/") { category="游戏磁盘"; label=names[key] ?? (url.lastPathComponent+" · 未登记") }
+                else if path.contains("/cd/") { category="CD-ROM"; label=names[key] ?? url.lastPathComponent }
                 else if path.contains("/states/") { category="即时存档"; label=url.lastPathComponent }
                 else if ["resources","firmware-sources","np2kai","templates","midi","drivers","dos-templates"].contains(where:{path.contains("/"+$0+"/")}) || ["rom","fnt","bmp","wav","hdi","sf2","fdi"].contains(url.pathExtension.lowercased()) {
                     category="字库、音源与系统模板"

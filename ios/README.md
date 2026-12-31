@@ -1,4 +1,4 @@
-# NEC Mobile for iPhone and iPad
+# NEC Mobile for iPhone and iPad · 1.2.0 (26)
 
 iOS 15 或更新系统，ARM64 设备。PC-88 使用 M88，PC-98 使用 NP2kai，与 Android 共用模拟循环、键鼠输入队列、音频混音、换盘及 DOS 文件系统代码。
 
@@ -7,6 +7,8 @@ iOS 15 或更新系统，ARM64 设备。PC-88 使用 M88，PC-98 使用 NP2kai�
 GitHub Actions 的 **iOS build** 工作流使用 macOS 和 Xcode。手动运行后默认构建设备 IPA；取消“仅构建设备 IPA”可同时生成模拟器 App。
 
 选择完整构建时，Mac 会启动 iPhone 和 iPad 模拟器，使用系统文件选择器走导入、游玩、存读档和退出流程。iPad 组使用日文文件名的两张 FDI。运行日志与画面在 iOS-playthrough 工件中。推到 ios-port 的提交消息带 [ios-ci] 时，也会触发完整构建。
+
+只需交给测试者自行签名的安装包时，在同一条提交消息中使用 `[ios-ci] [ios-device]`。工作流只生成 ARM64 真机 IPA，跳过模拟器和 UI 验收。
 
 修复单项时，提交消息保留 [ios-ci]，再加 [ios-only:ipad,folders] 等范围标记，复用同一次编译的模拟器产物。可选 ipad、folders、multi、nfd、session、core。phone 会在同一台 iPhone 上验收 folders 和 session。仅改验收脚本时可同时加 [ios-sim] 跳过真机打包。
 
@@ -30,6 +32,20 @@ GitHub Actions 的 **iOS build** 工作流使用 macOS 和 Xcode。手动运行�
 ## 游戏与资源
 
 应用在 Documents/NECMobile 内保存独立可写磁盘、资源和存档，可通过系统“文件”App 或电脑文件共享访问。导出磁盘副本可备份游戏内存档。
+
+### PC-98 引导盘和光盘
+
+1. 把引导盘、CUE、CUE 引用的全部 BIN 和配套字库放进同一游戏目录。切到 PC-98，点「＋」选游戏文件夹或 ZIP。保留子目录结构。选择散装文件时请同时加入引导盘、CUE 和全部 BIN。
+2. 自动配盘优先选择带 DOS 和光驱驱动的引导盘。即使一张盘叫 SYSTEM，也可能只是安装盘。若出现 “No system files”，请在「游戏管理 → 磁盘 → 启动环境与盘位」选择带系统的软驱 A 或硬盘，确认 CD-ROM 后重新启动。
+3. 支持 BINARY 的 MODE1/2048、MODE1/2352、MODE2/2352 和 AUDIO，首轨需为数据轨。大小写不同的文件名可匹配。每张盘最多 99 轨，每个 BIN 最多 1 GiB，单次导入最多 8 GiB。数据轨和 CD-DA 都从只读副本读取。
+4. 重新启动使用默认光盘，读档使用该存档记录的光盘。老存档默认空光驱。带光盘的 iOS 备份使用 NEC-IOS-2，仍可还原 NEC-IOS-1。还原会生成独立副本。
+
+### 鼠标、画面和调试
+
+- 首次游玩光盘游戏时，检测到鼠标通信后自动启用触控板。单指轻触左击，双指轻触右击，长按拖动。手动选择和操作预设优先。
+- 在鼠标模式下，点击画面可捕获支持相对输入的外接鼠标。用中键、Ctrl+H 或「释放鼠标」退出。打开工具球、暂停、切换应用时也会释放。仅提供指针位置的设备可用悬停与拖动。
+- 「工具球 → 菜单 → 屏幕方向与画面 → CRT 滤镜」可在同一帧比较原画、柔和和经典。偏好按游戏保存，截图和存档预览使用原画。
+- 「工具球 → 菜单 → Debug · 运行调试」打开时暂停，可逐帧或实时运行。查看 CPU 寄存器、只读 RAM、设备计数与最近 96 条事件。PC-98 另有 DOS 路径和 ATAPI、SCSI BIOS、MSCDEX、DATA、CD-DA 计数。复制的报告不含 RAM 转储，分享前请检查游戏盘名与 DOS 路径。
 
 ### 多盘导入与补盘
 
@@ -81,4 +97,4 @@ python3 scripts/build_ios.py
 python3 scripts/build_ios.py --simulator
 ```
 
-应用和内核资源沿用项目许可。许可文件位于应用“设置 → 来源与许可”。内置 FreeDOS(98) 对应源码位于仓库 third_party/freedos98。
+应用与 M88、NP2kai 适配层使用 `nec_core_v2`，必须连同 NP2kai 框架一起更新。应用和内核资源沿用项目许可。许可文件位于应用“设置 → 来源与许可”。内置 FreeDOS(98) 对应源码位于仓库 third_party/freedos98。

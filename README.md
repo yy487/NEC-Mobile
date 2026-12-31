@@ -4,11 +4,9 @@
 
 在 Android、iPhone 和 iPad 上运行 PC-88 和 PC-98 游戏。项目将 M88 的 PC-88 内核与 NP2kai 的 PC-98 内核集成到同一个应用，分别管理两种平台的游戏、资源和机器配置。
 
-当前版本 **0.26.9**。Android 版适用于 **Android 8.0 及以上的 ARM64 设备**；Apple 版适用于 **iOS / iPadOS 15 及以上的 ARM64 设备**。
+本分支为 **iOS 1.2.0（26）**，适用于 **iOS / iPadOS 15 及以上的 ARM64 设备**。支持 PC-98 引导盘与 CUE/BIN 光盘自动配盘、独立 Debug 面板、外接鼠标捕获和 CRT 滤镜。见 [iOS 使用与构建说明](ios/README.md)。
 
-- Android 安装包 `NEC-Mobile-0.26.9-arm64.apk`
 - iPhone / iPad 安装包 `NEC-Mobile-iOS-unsigned.ipa`，个人签名后安装
-- 源码包 `NEC-Mobile-0.26.9-sources.zip`
 
 ## 功能
 

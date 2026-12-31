@@ -21,6 +21,9 @@ subprocess.run(['rsync', '-a', '--delete', '--exclude=.git', '--exclude=*.o',
 (workspace / 'native').mkdir(parents=True, exist_ok=True)
 shutil.copy2(ROOT / 'native/rhythm_wav.h', workspace / 'native/rhythm_wav.h')
 shutil.copy2(ROOT / 'native/memory_region.h', workspace / 'native/memory_region.h')
+(workspace / 'native/pc98').mkdir(exist_ok=True)
+for header in ('cd_bridge.h', 'cd_bios.h', 'cd_scsi.h', 'np2_bridge.h'):
+    shutil.copy2(ROOT / 'native/pc98' / header, workspace / 'native/pc98' / header)
 framework = args.output.resolve()
 framework.mkdir(parents=True, exist_ok=True)
 target = args.arch + '-apple-ios15.0' + ('-simulator' if args.sdk == 'iphonesimulator' else '')

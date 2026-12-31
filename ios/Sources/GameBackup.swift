@@ -34,6 +34,12 @@ extension LibraryFiles {
         for disk in game.media {
             try include(mediaURL(game,disk), "media/" + disk.file, disk: true)
         }
+        for disc in game.discs {
+            try disc.validate(in: original)
+            for file in disc.members {
+                try include(original.appendingPathComponent("cd/" + file), "cd/" + file)
+            }
+        }
         for name in ["cover.png","memory-items.json","backup.sf2"] where fileManager.fileExists(atPath: original.appendingPathComponent(name).path) {
             try include(original.appendingPathComponent(name), name)
         }
@@ -65,7 +71,7 @@ extension LibraryFiles {
             }
             for part in parts { try include(dir.appendingPathComponent(part), "states/\(dir.lastPathComponent)/\(part)") }
         }
-        try atomicJSON(BackupManifest(game: game, sizes: sizes), to: payload.appendingPathComponent("manifest.json"))
+        try atomicJSON(BackupManifest(format: game.discs.isEmpty ? "NEC-IOS-1" : "NEC-IOS-2", game: game, sizes: sizes), to: payload.appendingPathComponent("manifest.json"))
         let export = try GameExport(name: String(game.name.prefix(48)) + ".necsave")
         var error: NSError?, failure: Error?
         NSFileCoordinator().coordinate(readingItemAt: payload, options: .forUploading, error: &error) { archive in
@@ -94,7 +100,7 @@ extension LibraryFiles {
             game = try androidGame(data)
         } else {
             let backup = try JSONDecoder().decode(BackupManifest.self, from: data)
-            guard backup.format == "NEC-IOS-1" else { throw NECError(message: "不支持的备份版本") }
+            guard ["NEC-IOS-1","NEC-IOS-2"].contains(backup.format) else { throw NECError(message: "不支持的备份版本") }
             game = backup.game
             let contents = try files(payload, limit: 12001).filter { $0 != manifest }
             guard contents.count == backup.sizes.count else { throw NECError(message: "备份文件数量与清单不一致") }
@@ -108,6 +114,7 @@ extension LibraryFiles {
               !game.font.contains("\n"), !game.firmwareRevision.contains("\n"), ["auto","hdd","floppy"].contains(game.bootDevice) else {
             throw NECError(message: "游戏配置无效")
         }
+        try game.checkDiscIndex()
         let allowed = schema.platforms[String(game.platform)] ?? []
         game.options = game.options.filter { key, value in
             guard let option = allowed.first(where: { $0.key == key }) else { return false }
@@ -131,6 +138,16 @@ extension LibraryFiles {
                 try DiskStorage.copy(source, to: target, level: DiskStorage.level, share: ext == "hdi")
                 game.media[i].titles = try Binary.titles(target, platform: game.platform)
             }
+            if !game.discs.isEmpty {
+                let cd = destination.appendingPathComponent("cd", isDirectory: true)
+                try fileManager.createDirectory(at: cd, withIntermediateDirectories: false)
+                for disc in game.discs {
+                    try disc.validate(in: payload)
+                    for name in disc.members {
+                        try fileManager.copyItem(at: payload.appendingPathComponent("cd/" + name), to: cd.appendingPathComponent(name))
+                    }
+                }
+            }
             try validate(game, restoring: true)
             for name in ["cover.png","screenshots","firmware-sources/game","firmware-sources/manual","firmware-sources/legacy","memory-items.json","backup.sf2"] {
                 let source = payload.appendingPathComponent(name)
@@ -152,6 +169,7 @@ extension LibraryFiles {
             guard let pointer = try source.record(slot) else { continue }
             let folder = try source.folder(slot), info = try source.info(slot)
             let prior = (info.owner as NSString).lastPathComponent
+            _ = try game.savedDisc(info.configuration["startup_cd_rom"])
             guard info.platform == game.platform, UUID(uuidString: prior) != nil, info.owner.hasSuffix("/NECMobile/pc\(game.platform)/games/" + prior),
                   fileManager.fileExists(atPath: folder.appendingPathComponent("midi.bin").path),
                   fileManager.fileExists(atPath: folder.appendingPathComponent("machine.bin").path) != fileManager.fileExists(atPath: folder.appendingPathComponent("machine.bin.gz").path)
@@ -174,6 +192,15 @@ extension LibraryFiles {
               let row = manifest["game"] as? [String:Any], let title = row["name"] as? String,
               let entries = row["media"] as? [[String:Any]] else { throw NECError(message: "Android 备份记录无效") }
         var game = Game(name: title, platform: platform)
+        if let discs = row["cds"] {
+            game.cds = try JSONDecoder().decode([OpticalDisc].self, from: JSONSerialization.data(withJSONObject: discs))
+        }
+        if let cd = row["cd"] as? String, !cd.isEmpty { game.cd = cd }
+        if let input = manifest["input"] as? [String: Any] {
+            game.crtMode = input[".crt"] as? Int
+            if let mode = input[""] as? Int, (0...2).contains(mode) { game.input.mode = ["auto","mouse","keys"][mode] }
+            if let last = input[".last"] as? Int { game.input.last = last == 1 ? "mouse" : "keys" }
+        }
         game.mode = row["mode"] as? Int ?? 0
         game.playMillis = row["playTimeMillis"] as? Int64 ?? 0
         game.options = row["machineOptions"] as? [String:String] ?? [:]

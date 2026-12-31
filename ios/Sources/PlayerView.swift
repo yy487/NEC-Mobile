@@ -25,11 +25,44 @@ final class OrientationDelegate: NSObject, UIApplicationDelegate {
         } else { UIViewController.attemptRotationToDeviceOrientation() }
     }
 }
-struct MetalSurface: UIViewRepresentable {
+final class GameDisplayController: UIViewController {
+    let surface: TouchDisplay
+    init(session: PlayerSession) {
+        surface = TouchDisplay(session: session)
+        super.init(nibName: nil, bundle: nil)
+        surface.controller = self
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func loadView() { view = surface }
+    override var prefersPointerLocked: Bool { surface.session?.pointerCaptured == true }
+}
+
+struct MetalSurface: UIViewControllerRepresentable {
     @ObservedObject var session: PlayerSession
-    func makeUIView(context: Context) -> TouchDisplay { TouchDisplay(session: session) }
-    func updateUIView(_ view: TouchDisplay, context: Context) { view.aspect = session.game.options["display_aspect"] ?? "4:3" }
-    static func dismantleUIView(_ view: TouchDisplay, coordinator: ()) { view.cancelInput() }
+    func makeUIViewController(context: Context) -> GameDisplayController { GameDisplayController(session: session) }
+    func updateUIViewController(_ controller: GameDisplayController, context: Context) {
+        let view = controller.surface
+        let aspect = session.game.options["display_aspect"] ?? "4:3"
+        if view.aspect != aspect || view.crtMode != session.crt {
+            view.aspect = aspect
+            view.crtMode = session.crt
+            view.render()
+        }
+    }
+    static func dismantleUIViewController(_ controller: GameDisplayController, coordinator: ()) { controller.surface.cancelInput() }
+}
+private struct CRTComparison: View {
+    @ObservedObject var session: PlayerSession
+    var body: some View {
+        HStack {
+            Picker("CRT 滤镜", selection: Binding(get: {session.crt}, set: session.changeCRT)) {
+                Text("原画").tag(0); Text("柔和").tag(1); Text("经典").tag(2)
+            }.pickerStyle(.segmented)
+            Button("完成") { session.previewingCRT = false }.frame(minHeight: 44)
+        }.padding(.horizontal, 12).padding(.vertical, 4).frame(maxWidth: 460)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(8).frame(maxWidth: .infinity, alignment: .center)
+    }
 }
 struct PlayerView: View {
     @ObservedObject var session: PlayerSession
@@ -45,6 +78,8 @@ struct PlayerView: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomTrailing) {
                 Color.black.ignoresSafeArea(); MetalSurface(session: session).ignoresSafeArea()
+                if session.previewingCRT { CRTComparison(session: session) }
+                else {
                 if !landscape && !session.keyboardVisible && !session.toolsExpanded && session.game.options["display_aspect"] != "FILL" &&
                     geometry.size.height - geometry.size.width * 0.75 > 170 {
                     HStack {
@@ -60,7 +95,13 @@ struct PlayerView: View {
                 if session.mouseMode && !session.keyboardVisible { HStack { mouseButton("左键", 1); mouseButton("右键", 2) }.frame(maxWidth: .infinity, alignment: .leading).padding(8) }
                 if session.busy || session.closing { VStack { ProgressView(); Text(session.closing ? "正在保存并退出…" : session.message) }.padding(20).background(necSurface.opacity(0.95)).cornerRadius(15).frame(maxWidth: .infinity, maxHeight: .infinity) }
                 toolWheel(geometry)
+                if session.pointerCaptured {
+                    Button("释放鼠标") { session.releasePointer() }.buttonStyle(.bordered)
+                        .background(.regularMaterial, in: Capsule()).padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
                 if !session.message.isEmpty && !session.busy && !session.closing { Text(session.message).font(.caption).padding(10).background(necSurface.opacity(0.9)).cornerRadius(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 8).allowsHitTesting(false) }
+                }
             }.onAppear { landscape = geometry.size.width > geometry.size.height; loadPosition(); OrientationDelegate.apply(session.game.options["display_orientation"] ?? "AUTO") }
                 .onChange(of: geometry.size) { size in session.cancelTouches?(); session.toolsExpanded = false; landscape = size.width > size.height; loadPosition() }
         }
@@ -86,6 +127,7 @@ struct PlayerView: View {
                 Button("即时存档 / 读档") { session.panel = .states }
                 Button("撤销读档 / 倒带") { session.panel = .history }
                 Button("数值修改器") { session.panel = .memory }
+                Button("Debug · 运行调试") { session.panel = .debug }.disabled(!session.ready)
                 Button("更换 / 取出磁盘") { session.focusedDrive = nil; session.panel = .disks }
                 Picker("运行速度", selection: Binding(get: { session.speed }, set: session.changeSpeed)) {
                     ForEach([50, 100, 150, 200], id: \.self) {
@@ -111,6 +153,7 @@ struct PlayerView: View {
         case .states: StateSlotsView(session: session)
         case .history: HistoryView(session: session)
         case .memory: MemoryPanel(session: session)
+        case .debug: RuntimeDebug(session: session)
         case .diagnostics: RuntimeDiagnostics(session: session)
         case .tools:
             Form {
@@ -123,6 +166,11 @@ struct PlayerView: View {
         case .sound: PlayerSoundView(session: session)
         case .display:
             Form {
+                Button("CRT 滤镜 · " + ["原画","柔和","经典"][session.crt]) {
+                    session.previewingCRT = true
+                    session.panel = nil
+                }
+                Text("在暂停的画面上切换对比，选择按游戏保存。").font(.caption)
                 Button("还原缩放与位置") {
                     session.display?.magnification = 1; session.display?.pan = .zero; session.display?.render()
                 }
@@ -210,7 +258,7 @@ struct PlayerView: View {
         }
     }
     private func mouseButton(_ name: String, _ mask: Int) -> some View {
-        Text(name).font(.caption).padding(12).background(necSurface.opacity(0.85)).cornerRadius(10).gesture(DragGesture(minimumDistance: 0).onChanged { _ in if session.interactive { session.mouseButtons |= mask; NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons | session.gestureButtons) } }.onEnded { _ in session.mouseButtons &= ~mask; NECBridge.mouseX(0, y: 0, buttons: session.mouseButtons | session.gestureButtons) })
+        Text(name).font(.caption).padding(12).background(necSurface.opacity(0.85)).cornerRadius(10).gesture(DragGesture(minimumDistance: 0).onChanged { _ in if session.interactive { session.mouseButtons |= mask; session.sendMouse() } }.onEnded { _ in session.mouseButtons &= ~mask; session.sendMouse() })
     }
 }
 

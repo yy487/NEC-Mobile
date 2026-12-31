@@ -6,8 +6,8 @@
     <key>CFBundleName</key><string>NEC Mobile</string>
     <key>CFBundleDisplayName</key><string>NEC Mobile</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.26.9</string>
-    <key>CFBundleVersion</key><string>18</string>
+    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>26</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UIBackgroundModes</key><array><string>fetch</string></array>
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.necmobile.ios.release-check</string></array>
@@ -20,6 +20,7 @@
         <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array>
             <string>d88</string><string>88d</string><string>d98</string><string>98d</string><string>nfd</string>
             <string>fdi</string><string>xdf</string><string>hdm</string><string>hdi</string><string>nhd</string><string>thd</string><string>hdd</string>
+            <string>cue</string><string>bin</string>
         </array></dict>
     </dict></array>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>

@@ -62,6 +62,10 @@ extension LibraryFiles {
             }
         }
         if policy == "auto" && source.isEmpty && entry.isEmpty && auxiliary != "on" && allowHard {
+            if game.optical != nil {
+                try inventory.arrangeOptical(&game)
+                return
+            }
             let current = game.bootDevice == "hdd" ? game.hardDisk : game.floppyA
             if let boot = disks.first(where: { $0.bootable && $0.disk.file == current?.file }) ?? disks.first(where: \.bootable) {
                 if boot.disk.hard { game.hardDisk = DiskRef(file: boot.disk.file); game.bootDevice = "hdd" }

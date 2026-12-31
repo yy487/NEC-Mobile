@@ -2,6 +2,7 @@
 #include "host_engine.h"
 #include "dos_disk.h"
 #include "media.h"
+#include "pc98/cd_image.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <memory>
@@ -48,6 +49,14 @@ static std::vector<NecDos::File> diskFiles(NSArray<NSDictionary *> *files) {
 }
 + (void)cancelSearch:(BOOL)cancel { NecEngine::cancelSearch(cancel); }
 + (NSData *)dosTrace { auto data = NecEngine::dosTrace(); return [NSData dataWithBytes:data.data() length:data.size()]; }
++ (NSData *)debugSnapshot:(NSInteger)action address:(uint32_t)address bank:(NSInteger)bank {
+    auto data=NecEngine::debug(int(action),address,int(bank));
+    return [NSData dataWithBytes:data.data() length:data.size()];
+}
++ (NSInteger)cdTracks:(NSString *)cue {
+    try { CdImage image; return image.open(cue.fileSystemRepresentation); }
+    catch (...) { return -3; }
+}
 + (BOOL)sessionActive { return NecEngine::running(); }
 + (int64_t)mediaLength:(NSString *)path {
     auto f = mediaOpen(path.fileSystemRepresentation,O_RDONLY);

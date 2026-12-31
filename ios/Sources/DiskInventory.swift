@@ -14,6 +14,16 @@ struct DiskFacts {
     var configs: [[String:String]] { info["configs"] as? [[String:String]] ?? [] }
     var batches: [[String:String]] { info["batches"] as? [[String:String]] ?? [] }
     var installers: [String] { programs.filter(Self.installer) }
+    var hasCDDriver: Bool {
+        if files.contains(where: { ["MSCDEX.EXE","SHSUCDX.COM","NECCD.SYS"].contains(($0 as NSString).lastPathComponent) }) { return true }
+        return (batches + configs).contains { row in
+            let text = (row["text"] ?? "").uppercased()
+            return text.contains("MSCDEX") || text.contains("SHSUCDX") || text.contains("NECCD.SYS")
+        }
+    }
+    var cdUserDisk: Bool {
+        !bootable && !disk.hard && disk.name.range(of: #"(?i)(^|[ _.-])(USER|SAVE)([ _.-]?DIS[CK])?[ _.-]*[0-9]*\.[^.]+$|用户盘|存档盘|ユーザー"#, options: .regularExpression) != nil
+    }
     static func installer(_ path: String) -> Bool {
         path.range(of: #"(?i)(^|/)(INSTALL[0-9]*|INST|SETUP|INS|HDINST|HDINSTAL|HDSETUP|HDCOPY)\.(EXE|COM|BAT)$"#, options: .regularExpression) != nil
     }
@@ -82,7 +92,8 @@ struct DiskInventory {
             if !missing.isEmpty { rows.append("缺少安装盘 · " + missing.joined(separator: "、")) }
         }
         if users.count > 1 { rows.append("有多张用户盘候选，请手动指定") }
-        let extended = images.contains { $0.disk.hard || !$0.installers.isEmpty } || hasMemoryDriver
+        for disc in game.discs { rows.append("CD-ROM · " + disc.label + " · " + formattedBytes(disc.bytes)) }
+        let extended = !game.discs.isEmpty || images.contains { $0.disk.hard || !$0.installers.isEmpty } || hasMemoryDriver
         memory = windows || ems > 6144 ? 13 : extended ? 7 : 3
         rows.append("建议扩展内存 \(memory) MB。扩展内存不能代替常规内存或 DOS 驱动。")
         if hasMouse { rows.append("发现鼠标驱动，可试用触控板。") }
@@ -95,6 +106,40 @@ struct DiskInventory {
             if game.options["np2kai_ExMemory"] == nil { game.options["np2kai_ExMemory"] = String(memory) }
             if game.options["np2kai_FastMC"] == nil { game.options["np2kai_FastMC"] = "ON" }
         }
+    }
+    func arrangeOptical(_ game: inout Game) throws {
+        guard let disc = game.optical else { throw NECError(message: "请选择要装入的光盘") }
+        // A SYSTEM disk may only contain an installer. Prefer a complete DOS
+        // volume with a CD driver, even when it is named USER.
+        func rank(_ item: DiskFacts) -> Int {
+            (item.hasCDDriver ? 4 : 0) + (item.boot == "ready" ? 2 : 0) + (item.disk.file.hasSuffix(".fdi") ? 1 : 0)
+        }
+        let systems = sources.filter { $0.bootable }
+        let unknown = sources.filter { !$0.supported && !$0.cdUserDisk }
+        let hint = unknown.first { item in
+            item.disk.name.range(of: #"(?i)(^|[ ._-])(s|system|boot)([ ._-]|$)|系统|系統|启动|起動|システム"#, options: .regularExpression) != nil
+        }
+        guard let boot = systems.max(by: { rank($0) < rank($1) }) ?? hint ?? (unknown.count == 1 ? unknown.first : nil) else {
+            throw NECError(message: "已识别光盘，请手动选择带 CD-ROM 驱动的引导盘")
+        }
+        let stem = (boot.disk.name as NSString).deletingPathExtension.lowercased()
+        let candidates = images.filter {
+            !$0.bootable && !$0.disk.hard && ($0.cdUserDisk || users.contains($0.disk.file)) &&
+                ($0.disk.name as NSString).deletingPathExtension.lowercased() != stem
+        }
+        let ext = (boot.disk.file as NSString).pathExtension
+        let user = candidates.first { ($0.disk.file as NSString).pathExtension == ext } ??
+            candidates.first { $0.disk.file.hasSuffix(".fdi") } ?? candidates.first
+        let save = user.map { DiskRef(file: $0.disk.file) }
+        let system = DiskRef(file: boot.disk.file)
+        game.floppyA = boot.disk.hard ? save : system
+        game.floppyB = boot.disk.hard ? nil : save
+        game.hardDisk = boot.disk.hard ? system : nil
+        game.bootDevice = boot.disk.hard ? "hdd" : "floppy"
+        game.userDisk = save?.file
+        game.startupSource = ""; game.startupEntry = ""
+        game.startupHint = "引导盘 " + boot.disk.name + " + CD-ROM " + disc.label
+        game.startupReady = true
     }
     func second(_ first: DiskFacts) -> DiskRef? {
         let candidates = sources.filter { !$0.disk.hard && $0.disk.file != first.disk.file }

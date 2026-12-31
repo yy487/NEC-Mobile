@@ -20,6 +20,7 @@ std::string state(const std::string& directory, bool load);
 std::string checkpoint(const std::string& path);
 std::string memory(int action, std::vector<int64_t> numbers);
 void cancelSearch(bool cancel);
+std::string debug(int action, uint32_t address, int bank);
 std::string dosTrace();
 std::string statusText();
 std::string errorText();

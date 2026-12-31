@@ -3,11 +3,12 @@
 #include <cstdint>
 #include "memory_region.h"
 
-constexpr uint32_t NEC_CORE_ABI = 1;
+constexpr uint32_t NEC_CORE_ABI = 2;
 enum NecCapability : uint32_t {
     NEC_EMBEDDED_DISKS=1u<<0,
     NEC_HARD_DISK=1u<<1,
-    NEC_VERIFY_FLOPPY=1u<<2
+    NEC_VERIFY_FLOPPY=1u<<2,
+    NEC_CD_ROM=1u<<3  // startup_cd_rom, diskPath(2), read-only
 };
 struct NecHost {
     void (*video)(const uint32_t* rgba, unsigned width, unsigned height);
@@ -40,6 +41,8 @@ struct NecCore {
     // Complete guest mouse transactions, used for suggestions rather than input routing.
     unsigned (*mouseReads)();
     size_t (*memory)(NecMemoryRegion* regions, size_t capacity);
+    // Read-only CPU and device snapshot. Copy before the next core call.
+    const char* (*debug)();
 };
 
-extern "C" __attribute__((visibility("default"))) const NecCore* nec_core_v1();
+extern "C" __attribute__((visibility("default"))) const NecCore* nec_core_v2();

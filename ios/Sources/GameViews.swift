@@ -31,6 +31,7 @@ struct GameDetailView: View {
                     game.playMillis = latest.playMillis; game.played = latest.played
                     game.compatibility = latest.compatibility; game.lastMachineInfo = latest.lastMachineInfo
                     game.input = latest.input; game.firmwareRevision = latest.firmwareRevision
+                    game.crtMode = latest.crtMode
                     game.media = latest.media
                 }
             }
@@ -77,6 +78,16 @@ struct GameDetailView: View {
                 NavigationLink(game.platform == 98 ? "启动环境与盘位" : "默认盘位") { BootView(store: store, game: $game) }
                 if game.platform == 98 { NavigationLink("启动诊断") { BootDiagnostics(store: store, game: $game) } }
                 Text("A · \(game.label(game.floppyA))\nB · \(game.label(game.floppyB))" + (game.platform == 98 ? "\n硬盘 · " + game.label(game.hardDisk) : "")).font(.caption)
+            }
+            if !game.discs.isEmpty {
+                Section("CD-ROM · 只读") {
+                    ForEach(game.discs) { disc in
+                        VStack(alignment: .leading) {
+                            Text(disc.label + (disc.cue == game.cd ? " · 默认" : ""))
+                            Text("\(disc.parts) 个 BIN · " + formattedBytes(disc.bytes)).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
             }
             Section("关联镜像") {
                 Menu("追加磁盘 / 补齐缺盘") {
@@ -205,6 +216,13 @@ struct BootView: View {
                     ForEach(game.media.filter { !$0.hard }) { disk in Text(disk.name).tag(Optional(disk.file)) }
                 }
                 if game.platform == 98 { DrivePicker(title: "硬盘槽", media: game.media.filter(\.hard), selected: $game.hardDisk) }
+                if !game.discs.isEmpty {
+                    Picker("CD-ROM", selection: $game.cd) {
+                        Text("空").tag(nil as String?)
+                        ForEach(game.discs) { disc in Text(disc.label).tag(Optional(disc.cue)) }
+                    }
+                    Text("光盘只读。更改后重新启动，继续存档时按存档中的光盘恢复。").font(.caption)
+                }
                 Picker("引导设备", selection: $game.bootDevice) { Text("自动").tag("auto"); Text("软驱 A").tag("floppy"); if game.platform == 98 { Text("硬盘").tag("hdd") } }
                 Text("A、B 为模拟软驱槽，DOS 盘符由游戏系统分配。").font(.caption).foregroundColor(.secondary)
             }

@@ -166,6 +166,9 @@ struct GameImportNameView: View {
             }.accessibilityIdentifier("library.confirmImport")
                 .disabled(selected.isEmpty || (manual && (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)))
             Text("已选择 \(selected.count) 个文件").foregroundColor(.secondary)
+            if plan.disks.contains(where: { $0.pathExtension.lowercased() == "cue" }) || !plan.bins.isEmpty {
+                Text("选择引导盘和 CUE，自动带入引用的 BIN（已找到 \(plan.bins.count) 个）。也可以直接导入整款游戏的 ZIP 或文件夹。").font(.caption)
+            }
             ForEach(plan.disks, id: \.self) { file in
                 Toggle(plan.label(file), isOn: Binding(get: { !excluded.contains(file) }, set: {
                     if $0 { excluded.remove(file) } else { excluded.insert(file) }
@@ -302,7 +305,9 @@ struct RootView: View {
                         Menu {
                             Button("选择单张磁盘镜像") { choose(.games, types: [.data]) }.accessibilityIdentifier("library.importSingle")
                             Button("选择多张磁盘镜像") { choose(.games, types: [.data], multiple: true) }.accessibilityIdentifier("library.importImages")
-                            Button("游戏文件夹") { choose(.games, types: [.folder]) }.accessibilityIdentifier("library.importFolder")
+                            Button("游戏文件夹") { choose(.games, types: [.folder]) }
+                                .accessibilityIdentifier("library.importFolder")
+                                .accessibilityHint(store.platform == 98 ? "可同时导入引导盘、CUE 和配套 BIN" : "选择游戏所在目录")
                             Button("从本机目录导入") { choose(.games, types: []) }
                             Button("游戏 ZIP") { choose(.games, types: [.zip], multiple: true) }.accessibilityIdentifier("library.importZip")
                             if store.platform == 98 { Button("DOS 游戏目录") { choose(.dos, types: [.folder]) }.accessibilityIdentifier("library.importDOS"); Button("DOS 游戏 ZIP") { choose(.dos, types: [.zip]) } }
@@ -369,10 +374,13 @@ struct RootView: View {
                         try current.commit(store.files, name: name, disks: disks, gameID: gameID)
                     }) { game in
                         if let target = target {
+                            let attached = target.wrappedValue.discs.isEmpty && !game.discs.isEmpty
+                            target.wrappedValue.cds = game.cds
+                            if attached { target.wrappedValue.cd = game.cd }
                             target.wrappedValue.media = game.media
                             target.wrappedValue.diagnostics = game.diagnostics
                             target.wrappedValue.userDisk = game.userDisk
-                            if target.wrappedValue.startupReady == false && game.startupReady == true {
+                            if (target.wrappedValue.startupReady == false || attached) && game.startupReady == true {
                                 target.wrappedValue.floppyA = game.floppyA; target.wrappedValue.floppyB = game.floppyB
                                 target.wrappedValue.hardDisk = game.hardDisk; target.wrappedValue.bootDevice = game.bootDevice
                                 target.wrappedValue.startupHint = game.startupHint; target.wrappedValue.startupReady = true
@@ -492,7 +500,11 @@ struct RootView: View {
                 let inputs = request.types == [.data] ? try documents.stageLooseFile() : documents
                 return try GameImportPlan(documents: inputs, platform: platform, files: store.files)
             }) { plan in
-                if plan.disks.isEmpty && target == nil { prepareDOS(plan) }
+                if plan.disks.isEmpty && !plan.bins.isEmpty && plan.loose {
+                    if UIDevice.current.userInterfaceIdiom == .pad { presentation.show(.naming(plan, target)) }
+                    else { store.error = "请同时选择引导盘、CUE 和全部配套 BIN" }
+                }
+                else if plan.disks.isEmpty && target == nil { prepareDOS(plan) }
                 else if plan.disks.isEmpty { store.error = "没有找到可追加的磁盘" }
                 else { presentation.show(.naming(plan, target)) }
             }

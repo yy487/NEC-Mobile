@@ -4,11 +4,9 @@
 
 Play PC-88 and PC-98 games on Android, iPhone, and iPad. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-Version **0.26.9**. Android requires **Android 8.0 or later on ARM64**; the Apple app requires **iOS / iPadOS 15 or later on ARM64**.
+This branch builds **iOS 1.2.0 (26)** for **ARM64 devices running iOS or iPadOS 15 or later**. It adds PC-98 boot disks with CUE/BIN CDs, a Debug panel, external mouse capture, and CRT filters. See the [iOS guide](ios/README.md).
 
-- Android APK `NEC-Mobile-0.26.9-arm64.apk`
 - iPhone / iPad package `NEC-Mobile-iOS-unsigned.ipa`, installed after personal signing
-- Source archive `NEC-Mobile-0.26.9-sources.zip`
 
 ## Features
 
