@@ -20,8 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON((inputs.device_only || contains(github.event.head_commit.message, '[ios-device]')) && '["device"]' || contains(github.event.head_commit.message, '[ios-sim]') && '["simulator"]' || '["device","simulator"]') }}
+    # Device builds explicitly target iphoneos/arm64 regardless of the Mac.
     # Simulator binaries and the XCTest runner must use the same architecture.
-    runs-on: ${{ matrix.target == 'simulator' && contains(github.event.head_commit.message, '[ios-intel]') && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ contains(github.event.head_commit.message, '[ios-intel]') && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 55
     outputs:
       groups: ${{ steps.scope.outputs.groups }}
