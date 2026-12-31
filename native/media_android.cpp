@@ -1,4 +1,5 @@
 #include "media.h"
+#include "pc98/cd_image.h"
 #include <android/asset_manager_jni.h>
 #include <array>
 #include <algorithm>
@@ -75,6 +76,13 @@ FILE* mediaStream(const char* path) {
 
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_bindAssets(JNIEnv* env,jclass,jobject manager) {
     assets=AAssetManager_fromJava(env,env->NewGlobalRef(manager));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_org_necmobile_Native_cdInfo(JNIEnv* env,jclass,jstring file) {
+    try {
+        Path path(env,file);
+        return path.text ? CdImage().open(path.text) : -1;
+    } catch (...) { return -1; }
 }
 extern "C" JNIEXPORT jlong JNICALL Java_org_necmobile_Native_pack(JNIEnv* env,jclass,jobject input,jstring path,jlong limit,jint level,jboolean share) {
     Path out(env,path);

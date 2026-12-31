@@ -100,6 +100,8 @@ final class GameBackup {
         for(String part:parts)
             check(!part.isEmpty() && !part.equals(".") && !part.equals("..") && part.getBytes(StandardCharsets.UTF_8).length<=255,"备份包含无效路径");
         if(name.matches("media/[a-zA-Z0-9_.-]+"))return 4L<<30;
+        if(name.matches("cd/cd[0-9a-f]{12}\\.cue"))return 65536;
+        if(name.matches("cd/cd[0-9a-f]{12}-[1-9][0-9]?\\.bin"))return 1L<<30;
         if(name.matches("states/[0-9a-f-]{36}/machine\\.bin(\\.gz)?"))return 512*MIB;
         if(name.matches("states/[0-9a-f-]{36}/(host\\.bin|midi\\.bin|note\\.txt|preview\\.jpg)"))return MIB;
         if(name.matches("states/(auto|quick|slot-[1-9]\\d?)\\.txt")){
@@ -184,6 +186,10 @@ final class GameBackup {
             states(files,dir);
         }
         for(Library.Disk disk:game.media) add(files,"media/"+disk.file.getName(),disk.file);
+        for(CdRom disc:game.cds){
+            disc.validate(dir);
+            for(String member:disc.members())add(files,"cd/"+member,new File(dir,"cd/"+member));
+        }
         if(platform==98){
             String selected=game.fontSelection;
             FontResources fonts=new FontResources(context,dir);
@@ -330,7 +336,7 @@ final class GameBackup {
             switch(suffix){
                 case ".preset": valid=value instanceof String && ((String)value).length()<64;break;
                 case ".keypad":case ".fullKeyboard":case ".rewind":case ".mouseOffer":valid=value instanceof Boolean;break;
-                case "":case ".tap":case ".last":valid=value instanceof Integer;break;
+                case "":case ".tap":case ".last":case ".crt":valid=value instanceof Integer;break;
                 default: valid=value instanceof Boolean || value instanceof Integer;
             }
             check(valid,"操作偏好格式不受支持 · "+suffix);
@@ -381,6 +387,14 @@ final class GameBackup {
         File[] actual=new File(stage,"media").listFiles();
         check(actual!=null && actual.length==names.size(),"备份中存在未登记磁盘");
         GameLibrary.Game game=library.readGame(row);
+        int cdFiles=0;
+        for(CdRom disc:game.cds){
+            disc.validate(stage);
+            cdFiles+=disc.parts+1;
+            media.put("cd/"+disc.cue,"cd/"+disc.cue);
+        }
+        File[] optical=new File(stage,"cd").listFiles();
+        check((optical==null?0:optical.length)==cdFiles,"备份中存在未登记光盘");
         File target=library.directory(game);
         check(!target.exists() && library.find(id)==null,"恢复目标已存在");
         restoreInput(stage,metadata.getJSONObject("input"));

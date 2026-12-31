@@ -390,7 +390,8 @@ internal class LibraryUi(private val activity: MainActivity) {
         val types = listOf("", "软盘", "硬盘", "混合介质")
         val formats = game.media.map { it.file.extension.uppercase() }.distinct().joinToString(" / ")
         val disks = game.media.sumOf { it.titles.size }
-        return listOf(types[mediaType(game)], formats, if (disks > 1) "$disks 张盘" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        return listOf(types[mediaType(game)], formats, if (disks > 1) "$disks 张盘" else "",
+            if(game.cds.isNotEmpty())"CD-ROM × "+game.cds.size else "").filter { it.isNotEmpty() }.joinToString(" · ")
     }
     @Composable private fun Games(platform: Int, query: String, queryChanged: (String) -> Unit, filter: Int, filterChanged: (Int) -> Unit, list: LazyListState, modifier: Modifier) {
         val all = activity.gameEntries()
@@ -400,7 +401,8 @@ internal class LibraryUi(private val activity: MainActivity) {
         val activeCategory = category.takeIf { it in categories }.orEmpty()
         val visible = all.filter { game ->
             (!favorites || game.favorite) && (activeCategory.isEmpty() || game.category==activeCategory) &&
-                (filter == 0 || mediaType(game) == filter) && (game.name.contains(query.trim(), true) || game.media.any { it.name.contains(query.trim(), true) })
+                (filter == 0 || mediaType(game) == filter) && (game.name.contains(query.trim(), true) ||
+                    game.media.any { it.name.contains(query.trim(), true) } || game.cds.any { it.name.contains(query.trim(),true) })
         }
         val recent = all.firstOrNull { it.played > 0 && activity.hasSession(it.id) }
         val types = if (platform == 88) listOf("全部类型", "软盘") else listOf("全部类型", "软盘", "硬盘", "混合介质")
@@ -727,6 +729,13 @@ internal class LibraryUi(private val activity: MainActivity) {
                     SettingRow(LibrarySymbol.Plus,"追加磁盘 / 补齐缺盘","镜像、ZIP 或文件夹，保留原盘与存档"){activity.gameAction(game,"append")}
                     SettingRow(LibrarySymbol.Folder,"管理磁盘文件","导出磁盘副本或添加存档盘"){activity.gameAction(game,"files")}
                 }
+                if(game.cds.isNotEmpty())Section("CD-ROM · 只读") {
+                    game.cds.forEach { disc ->
+                        SettingRow(LibrarySymbol.Hard,disc.label(),
+                            (if(disc.cue==game.cd)"默认光盘" else "备用光盘")+" · "+disc.parts+" 个 BIN · "+
+                                android.text.format.Formatter.formatFileSize(activity,disc.bytes)){openLaunch(game,true)}
+                    }
+                }
                 Section("关联镜像 · "+game.media.size) {
                     game.media.forEachIndexed { index, disk ->
                         if (index > 0) HorizontalDivider(color = LibraryLine)
@@ -764,17 +773,20 @@ internal class LibraryUi(private val activity: MainActivity) {
                 Text("导入至 PC-$platform",color=LibraryMuted)
                 Button(onClick={activity.chooseGameSource(false,manualName)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("选文件")}
                 Text("可选游戏 ZIP，或一次选择同一游戏的多张磁盘镜像。",style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
+                if(platform==98)Text("光盘游戏请选择整个文件夹，或同时选中引导盘、CUE 和全部 BIN。配套字库可随文件夹或 ZIP 导入。",
+                    style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
                 OutlinedButton(onClick={activity.chooseGameSource(true,manualName)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("选文件夹")}
                 TextButton(onClick=activity::restoreBackup,enabled=enabled){Text("从游戏备份恢复")}
                 Row(verticalAlignment=Alignment.CenterVertically){Text("导入前修改游戏名",Modifier.weight(1f));Switch(manualName,{manualName=it},enabled=enabled)}
             }else{
                 Text(plan.title,style=MaterialTheme.typography.titleMedium)
-                if(plan.images>0)Text("发现 ${plan.images} 个磁盘镜像，将作为一款游戏添加。")
+                if(plan.optical.present())Text("发现 "+(plan.images-plan.optical.count())+" 张磁盘和 "+plan.optical.count()+" 张光盘，将自动选择引导盘。")
+                else if(plan.images>0)Text("发现 ${plan.images} 个磁盘镜像，将作为一款游戏添加。")
                 if(plan.programs>0)Text("发现 ${plan.programs} 个 DOS 启动文件。")
                 if(manualName && plan.images>0)OutlinedTextField(importName,{importName=it.take(80)},singleLine=true,label={Text("游戏名称")},enabled=enabled)
                 val name=if(manualName)importName.trim() else plan.title
                 if(plan.images>0)Button(onClick={activity.acceptImport(false,name)},enabled=enabled&&name.isNotEmpty()){Text(if(plan.mixed())"使用磁盘镜像" else "添加到游戏库")}
-                if(plan.programs>0)OutlinedButton(onClick={activity.acceptImport(true,name)},enabled=enabled&&name.isNotEmpty()){Text("建立 DOS 游戏硬盘")}
+                if(plan.programs>0 && !plan.optical.present())OutlinedButton(onClick={activity.acceptImport(true,name)},enabled=enabled&&name.isNotEmpty()){Text("建立 DOS 游戏硬盘")}
             }
             if(!enabled)Working()
         }
@@ -815,7 +827,8 @@ internal class LibraryUi(private val activity: MainActivity) {
     }
     private fun mediaSummary(game: GameLibrary.Game): String {
         val media = LaunchMedia.defaults(game)
-        return media.hardDisk?.let { "硬盘 · ${label(game, it)}" } ?: "A · ${label(game, media.floppyA)}    B · ${label(game, media.floppyB)}"
+        val base=media.hardDisk?.let { "硬盘 · ${label(game, it)}" } ?: "A · ${label(game, media.floppyA)}    B · ${label(game, media.floppyB)}"
+        return base+(game.disc(media.cd)?.let { "    CD · "+it.name } ?: "")
     }
     private fun label(game: GameLibrary.Game, ref: LaunchMedia.Ref?): String {
         if (ref == null) return "空"
@@ -825,7 +838,7 @@ internal class LibraryUi(private val activity: MainActivity) {
         first != null && second != null && first.file == second.file && first.index == second.index
 
     @Composable private fun LaunchSheet(game: GameLibrary.Game, platform: Int) {
-        var media by remember(game.id, defaultsOnly, game.startupInstance, game.startupSystem, game.hardDisk, game.first, game.second) { mutableStateOf(LaunchMedia.defaults(game)) }
+        var media by remember(game.id, defaultsOnly, game.startupInstance, game.startupSystem, game.hardDisk, game.first, game.second,game.cd) { mutableStateOf(LaunchMedia.defaults(game)) }
         var rememberMedia by remember(game.id) { mutableStateOf(true) }
         val needsBoot = media.floppyA==null && media.hardDisk==null
         var showBootSettings by remember(game.id) { mutableStateOf(defaultsOnly || needsBoot || !game.startupReady) }
@@ -860,13 +873,13 @@ internal class LibraryUi(private val activity: MainActivity) {
                     if (same(selected, media.floppyB)) launchError = "这张盘已经放在软驱 B"
                     else {
                         val bootDevice = if (selected == null && media.hardDisk != null) "hdd" else media.bootDevice
-                        media = LaunchMedia(selected, media.floppyB, media.hardDisk, bootDevice)
+                        media = LaunchMedia(selected, media.floppyB, media.hardDisk, bootDevice,media.cd)
                         launchError = ""
                     }
                 }
                 MediaPicker("软驱 B", label(game, media.floppyB), floppies, !launching && !activity.isWorking()) { selected ->
                     if (same(selected, media.floppyA)) launchError = "这张盘已经放在软驱 A"
-                    else { media = LaunchMedia(media.floppyA, selected, media.hardDisk, media.bootDevice); launchError = "" }
+                    else { media = LaunchMedia(media.floppyA, selected, media.hardDisk, media.bootDevice,media.cd); launchError = "" }
                 }
                 if (platform == 98) {
                     if(disks.isNotEmpty() || defaultsOnly) MediaPicker("硬盘槽", label(game, media.hardDisk), disks, !launching && !activity.isWorking()) { selected ->
@@ -875,12 +888,17 @@ internal class LibraryUi(private val activity: MainActivity) {
                             media.floppyA == null -> "hdd"
                             else -> media.bootDevice
                         }
-                        media = LaunchMedia(media.floppyA, media.floppyB, selected, bootDevice)
+                        media = LaunchMedia(media.floppyA, media.floppyB, selected, bootDevice, media.cd)
                         launchError = ""
+                    }
+                    if(game.cds.isNotEmpty())MediaPicker("光驱",game.disc(media.cd)?.label()?:"空",
+                        game.cds.map { LaunchMedia.Ref(it.cue,0) to it.label() },!launching && !activity.isWorking()){ selected ->
+                        media=LaunchMedia(media.floppyA,media.floppyB,media.hardDisk,media.bootDevice,selected?.file.orEmpty())
+                        launchError=""
                     }
                     if (media.hardDisk != null && media.floppyA != null) {
                         SettingChoice("引导设备", if (media.bootDevice == "hdd") "硬盘" else "软驱 A", listOf("硬盘", "软驱 A"), !launching && !activity.isWorking()) { index ->
-                            media = LaunchMedia(media.floppyA, media.floppyB, media.hardDisk, if (index == 0) "hdd" else "floppy")
+                            media = LaunchMedia(media.floppyA, media.floppyB, media.hardDisk, if (index == 0) "hdd" else "floppy",media.cd)
                         }
                     }
                     if(showBootSettings) Text("A、B 为模拟软驱槽，DOS 盘符由游戏系统分配。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -903,7 +921,7 @@ internal class LibraryUi(private val activity: MainActivity) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.width(60.dp)) {
                 Text(title, style = MaterialTheme.typography.labelLarge)
-                Text(when (title) { "软驱 A" -> "FDD A"; "软驱 B" -> "FDD B"; else -> "HDD" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = LibraryMuted)
+                Text(when (title) { "软驱 A" -> "FDD A"; "软驱 B" -> "FDD B"; "光驱" -> "CD-ROM"; else -> "HDD" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = LibraryMuted)
             }
             Box(Modifier.weight(1f)) {
                 OutlinedButton(shape = RoundedCornerShape(12.dp), onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text(selected, maxLines = 2, overflow = TextOverflow.Ellipsis) }

@@ -20,7 +20,7 @@ final class FloatingTools extends FrameLayout {
     private final Button ball;
     private final FrameLayout panel;
     private final SharedPreferences preferences;
-    private final Runnable onCollapse;
+    private final Runnable onCollapse, onExpand;
     private final Rect safe = new Rect(), movement = new Rect();
     private final int size, margin, slop;
     private String positionKey;
@@ -30,9 +30,10 @@ final class FloatingTools extends FrameLayout {
     private float vertical = 1, x, y, downX, downY, downRawX, downRawY;
     private int pointer = -1;
 
-    FloatingTools(Activity activity, Runnable onCollapse, Runnable configure) {
+    FloatingTools(Activity activity, Runnable onCollapse, Runnable configure, Runnable onExpand) {
         super(activity);
         this.onCollapse = onCollapse;
+        this.onExpand = onExpand;
         preferences = activity.getSharedPreferences("player", 0);
         size = Ui.dp(activity, 48);
         margin = Ui.dp(activity, 8);
@@ -102,6 +103,7 @@ final class FloatingTools extends FrameLayout {
         ball.setBackground(Ui.background(0xf0232c3a, Ui.dp((Activity)getContext(), 34)));
         ball.setContentDescription((show?"收起":"展开")+"工具球，可拖动，长按自定义");
         if (show) {
+            onExpand.run();
             panel.setAlpha(0);
             panel.setScaleX(0.88f);
             panel.setScaleY(0.88f);

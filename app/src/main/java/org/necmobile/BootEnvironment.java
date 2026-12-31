@@ -109,6 +109,11 @@ final class BootEnvironment {
             InstallerWorkflow.prepare(library,game,inventory,asset("boot/freedos-v2.hdi","freedos-v2.hdi"));
             return;
         }
+        if(!game.cds.isEmpty() && game.startupSystem.equals("auto") && game.startupMemory.equals("none") &&
+                game.startupSource.isEmpty() && !"on".equals(game.auxiliaryDrive)){
+            inventory.arrangeCd(game);
+            return;
+        }
         Map<Library.Disk, JSONObject> facts = new LinkedHashMap<>(inventory.facts);
         // User volumes can contain real progress and zero-byte disk markers. They
         // remain available for swapping but never participate in automatic installs.

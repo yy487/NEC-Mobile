@@ -48,7 +48,8 @@ final class DiskInventory {
             result.facts.put(disk,info);
             result.inspect(disk,info);
         }
-        result.finish();
+        for(CdRom disc:game.cds)result.notes.add(disc.label()+" · IDE CD-ROM · "+disc.parts+" 个 BIN · 只读");
+        result.finish(!game.cds.isEmpty());
         return result;
     }
     private void inspect(Library.Disk disk,JSONObject info)throws Exception{
@@ -158,7 +159,7 @@ final class DiskInventory {
         String kind=info.optString("boot");
         return kind.equals("ready") || kind.equals("custom");
     }
-    private void finish(){
+    private void finish(boolean optical){
         if(systemMarkers.contains(0) && data.containsValue(2))for(Library.Disk disk:userMarkers){
             data.remove(disk);
             String file=disk.file.getName();
@@ -174,8 +175,8 @@ final class DiskInventory {
         }
         if(windows || emsKb>6144){
             memoryMb=13;memoryReason=windows?"发现 WINDOWS/WIN.COM":"EMM386 请求 "+emsKb+" KB";
-        }else if(himem || ems || !installers.isEmpty() || facts.keySet().stream().anyMatch(GameLibrary::hardDisk)){
-            memoryMb=7;memoryReason=ems?"发现 EMM386 内存管理器":himem?"发现 HIMEM.SYS":!installers.isEmpty()?"包含安装程序":"硬盘游戏";
+        }else if(optical || himem || ems || !installers.isEmpty() || facts.keySet().stream().anyMatch(GameLibrary::hardDisk)){
+            memoryMb=7;memoryReason=ems?"发现 EMM386 内存管理器":himem?"发现 HIMEM.SYS":optical?"CD-ROM":!installers.isEmpty()?"包含安装程序":"硬盘游戏";
         }else{
             memoryMb=3;memoryReason="未发现额外内存需求，沿用软盘兼容配置";
         }
@@ -187,6 +188,59 @@ final class DiskInventory {
     String describe(){return diagnostic;}
     String role(String fileName){return roles.getOrDefault(fileName,"");}
     boolean isUser(Library.Disk disk){return users.contains(disk.file.getName());}
+    private static boolean cdDriver(JSONObject info) throws Exception {
+        JSONArray files=info.optJSONArray("files");
+        if(files!=null)for(int i=0;i<files.length();i++)
+            if(decode(files.getString(i)).matches("(?:.*/)?(?:MSCDEX\\.EXE|SHSUCDX\\.COM|NECCD\\.SYS)"))return true;
+        JSONArray scripts=info.optJSONArray("batches");
+        if(scripts!=null)for(int i=0;i<scripts.length();i++)
+            if(decode(scripts.getJSONObject(i).getString("text")).matches("(?s).*\\b(?:MSCDEX|SHSUCDX)\\b.*"))return true;
+        return false;
+    }
+    private static String stem(Library.Disk disk){return disk.name.replaceFirst("\\.[^.]+$","");}
+    private boolean cdUser(Library.Disk disk){
+        return !GameLibrary.hardDisk(disk) && !bootable(facts.get(disk)) && (isUser(disk) ||
+            USER_NAME.matcher(disk.name).matches() || disk.name.matches(".*(?:用户盘|存档盘|ユーザー).*"));
+    }
+    // The disk named SYSTEM may only be an installer. A complete USER
+    // volume with CD drivers wins over any filename hint. Keep alternatives.
+    void arrangeCd(GameLibrary.Game game) throws Exception {
+        Library.Disk system=null,backup=null,unknown=null;
+        int best=0,unrecognized=0;
+        for(Map.Entry<Library.Disk,JSONObject> entry:facts.entrySet()){
+            Library.Disk disk=entry.getKey();
+            JSONObject info=entry.getValue();
+            if(cdUser(disk))continue;
+            if(bootable(info)){
+                int rank=10+(cdDriver(info)?4:0)+("ready".equals(info.optString("boot"))?2:0)+
+                    (disk.file.getName().endsWith(".fdi")?1:0);
+                if(rank>best){system=disk;best=rank;}
+            }else if(!info.optBoolean("supported")){
+                unrecognized++;unknown=disk;
+                if(!GameLibrary.hardDisk(disk) && stem(disk).matches("(?i).*(?:^|[ ._\\-])(s|system|boot)(?:$|[ ._\\-].*)|.*(?:系统|系統|启动|起動|システム).*"))
+                    backup=disk;
+            }
+        }
+        if(system==null)system=backup!=null?backup:unrecognized==1?unknown:null;
+        if(game.disc(game.cd)==null)game.cd=game.cds.get(0).cue;
+        if(system==null)throw new java.io.IOException("已识别光盘，请手动选择带 CD-ROM 驱动的引导盘");
+        Library.Disk user=null;
+        int score=0;
+        for(Library.Disk disk:facts.keySet()){
+            if(!cdUser(disk) || stem(disk).equalsIgnoreCase(stem(system)))continue;
+            String name=disk.file.getName();
+            int rank=system.file.getName().endsWith(name.substring(name.lastIndexOf('.')))?3:name.endsWith(".fdi")?2:1;
+            if(rank>score){user=disk;score=rank;}
+        }
+        LaunchMedia.Ref boot=new LaunchMedia.Ref(system.file.getName(),0);
+        LaunchMedia.Ref save=user==null?null:new LaunchMedia.Ref(user.file.getName(),0);
+        boolean hard=GameLibrary.hardDisk(system);
+        new LaunchMedia(hard?save:boot,hard?null:save,hard?boot:null,hard?"hdd":"floppy",game.cd).applyDefaults(game);
+        game.userDisk=save==null?"":save.file;
+        game.startupInstance=game.startupEntry="";
+        game.startupHint="引导盘 "+system.name+" + CD-ROM "+game.disc(game.cd).label()+(user==null?"":" + "+user.name);
+        game.startupReady=true;
+    }
     void apply(GameLibrary.Game game){
         game.roles.clear();game.roles.putAll(roles);
         game.userDisk=userDisk;game.suggestMouse=suggestMouse;

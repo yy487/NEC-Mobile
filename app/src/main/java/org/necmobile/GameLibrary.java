@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileLock;
 import java.util.*;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 final class GameLibrary {
     private static final Object storageMutex = new Object();
@@ -28,6 +27,12 @@ final class GameLibrary {
         String fontSelection = "", firmwareRevision = "", lastMachineInfo = "", kind = "disk";
         String startupPolicy = "auto", startupSystem = "auto", startupEntry = "", startupInstance = "", startupHint = "";
         String hardDisk = "", bootDevice = "auto", startupSource = "", startupMemory = "none";
+        String cd="";
+        final List<CdRom> cds=new ArrayList<>();
+        CdRom disc(String cue){
+            for(CdRom item:cds)if(item.cue.equals(cue))return item;
+            return null;
+        }
         boolean startupReady;
         String auxiliaryDrive="auto", confirmedDisk="";
         String diagnostic="", userDisk="", memoryReason="", category="";
@@ -121,6 +126,13 @@ final class GameLibrary {
             game.first = row.optString("first"); game.second = row.optString("second");
             game.firstIndex = row.optInt("firstIndex"); game.secondIndex = row.optInt("secondIndex");
             game.hardDisk = row.optString("hardDisk"); game.bootDevice = row.optString("bootDevice", "auto");
+            game.cd=row.optString("cd");
+            JSONArray cds=row.optJSONArray("cds");
+            if(cds!=null)for(int i=0;i<cds.length();i++){
+                CdRom disc=new CdRom(cds.getJSONObject(i));
+                if(platform!=98 || i>=32 || game.disc(disc.cue)!=null)throw new IOException("光盘记录重复或机型不符");
+                game.cds.add(disc);
+            }
             game.played = row.optLong("played"); game.mode = MachineOptions.bootMode(platform, row.optInt("mode"));
             game.playTimeMillis = Math.max(0, row.optLong("playTimeMillis"));
             game.playSession = row.optString("playSession");
@@ -174,6 +186,9 @@ final class GameLibrary {
             row.put("first", game.first); row.put("second", game.second);
             row.put("firstIndex", game.firstIndex); row.put("secondIndex", game.secondIndex);
             row.put("hardDisk", game.hardDisk); row.put("bootDevice", game.bootDevice);
+            JSONArray cds=new JSONArray();
+            for(CdRom disc:game.cds)cds.put(disc.row());
+            row.put("cds",cds).put("cd",game.cd);
             row.put("played", game.played); row.put("mode", game.mode);
             row.put("playTimeMillis", game.playTimeMillis); row.put("playSession", game.playSession);
             row.put("sessionPlayMillis", game.sessionPlayMillis);
@@ -298,7 +313,8 @@ final class GameLibrary {
     private static String basename(String path) {
         String normalized = path.replace('\\', '/'); return normalized.substring(normalized.lastIndexOf('/') + 1);
     }
-    private long addFile(Game game, String path, InputStream input, Set<String> seen) throws Exception {
+    private long addFile(Game game, String path, InputStream input, Set<String> seen,CdRom.Plan optical) throws Exception {
+        if(optical.accepts(path))return optical.stage(directory(game),path,input);
         String name = basename(path);
         String normalized = name.toLowerCase(Locale.ROOT);
         BufferedInputStream buffered = new BufferedInputStream(input);
@@ -318,6 +334,9 @@ final class GameLibrary {
         } else if (coverName(normalized)) {
             if (cover(game) != null) return 0;
             directory(game).mkdirs(); target = new File(directory(game), normalized);
+        } else if (optical.present() && normalized.endsWith(".bin") && !FontResources.name(normalized)) {
+            // Only the selected sheets may designate optical payloads.
+            return 0;
         } else if (resource(normalized)) {
             if (!seen.add(normalized)) throw new IOException("游戏包内有重名资源：" + name);
             File folder = platform == 98 && FontResources.name(normalized) ? new File(directory(game), "firmware-sources/game") : resources(game);
@@ -335,7 +354,8 @@ final class GameLibrary {
         return count;
     }
     private Game finish(Game game) throws Exception {
-        if (game.media.isEmpty()) throw new IOException("没有找到此平台支持的磁盘镜像");
+        if (game.media.isEmpty()) throw new IOException(game.cds.isEmpty()?"没有找到此平台支持的磁盘镜像":
+            "CD-ROM 需要引导盘，请一起导入系统软盘或启动硬盘，也可在已有游戏中追加光盘");
         arrange(game);
         if (platform == 98) {
             try { new BootEnvironment(context, this).prepare(game, false); }
@@ -369,42 +389,38 @@ final class GameLibrary {
         try{
             List<GameImport> plans=GameImport.inspect(context,this,platform,selections,folder);
             long[] budget=new long[2];
-            for(GameImport item:plans){
-                if(item.folder){
-                    Uri tree=item.sources.get(0);
-                    walk(staged,tree,DocumentsContract.getTreeDocumentId(tree),new HashSet<>(),budget,0);
-                }else if(item.zip){
-                    try(java.util.zip.ZipFile zip=GameImport.openArchive(context,item.sources.get(0),8L<<30)){
-                        Enumeration<? extends ZipEntry> entries=zip.entries();
-                        while(entries.hasMoreElements()){
-                            ZipEntry entry=entries.nextElement();
-                            if(!entry.isDirectory() && image(entry.getName()))
-                                try(InputStream stream=zip.getInputStream(entry)){stageDisk(staged,entry.getName(),stream,budget);}
-                        }
-                    }
-                }else for(Uri location:item.sources){
-                    try(InputStream stream=context.getContentResolver().openInputStream(location)){
-                        stageDisk(staged,legacy.name(location),stream,budget);
-                    }
-                }
-            }
-            if(staged.media.isEmpty())throw new IOException("没有找到可追加的磁盘");
+            for(GameImport item:plans)stageSelection(staged,item,budget,true);
+            if(staged.media.isEmpty() && staged.cds.isEmpty())throw new IOException("没有找到可追加的磁盘或光盘");
+            if(staged.cds.size()+game.cds.size()>32)throw new IOException("每款游戏最多保留 32 张光盘");
+            boolean diskOnly=staged.cds.isEmpty();
             Set<String> hashes=new HashSet<>(), names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             for(Library.Disk disk:game.media) {
                 names.add(disk.name);
-                if(!game.generatedMedia.containsKey(disk.file.getName()))hashes.add(digest(disk.file));
+                if(diskOnly && !game.generatedMedia.containsKey(disk.file.getName()))hashes.add(digest(disk.file));
             }
             File media=new File(directory(game),"media");
             if(!media.isDirectory() && !media.mkdirs())throw new IOException("无法准备磁盘目录");
             for(Library.Disk disk:staged.media){
-                if(!hashes.add(digest(disk.file)))continue;
-                if(!names.add(disk.name))throw new IOException("同名磁盘内容不同，未替换 · "+disk.name);
+                if(diskOnly && !hashes.add(digest(disk.file)))continue;
+                if(!names.add(disk.name))throw new IOException("有同名磁盘，未替换。补光盘时只需选择 CUE 和 BIN · "+disk.name);
                 if(game.media.size()>=512)throw new IOException("磁盘数量超过上限");
                 File dest=new File(media,disk.file.getName());
                 java.nio.file.Files.move(disk.file.toPath(),dest.toPath());
                 created.add(dest);
                 game.media.add(new Library.Disk(disk.name,dest,disk.titles));
             }
+            int oldCds=game.cds.size();
+            for(CdRom disc:staged.cds){
+                File destDir=new File(directory(game),"cd");
+                if(!destDir.isDirectory() && !destDir.mkdirs())throw new IOException("无法准备光盘目录");
+                for(String member:disc.members()){
+                    File dest=new File(destDir,member);
+                    java.nio.file.Files.move(new File(directory(staged),"cd/"+member).toPath(),dest.toPath());
+                    created.add(dest);
+                }
+                game.cds.add(disc);
+            }
+            if(oldCds==0 && !staged.cds.isEmpty())game.cd=staged.cds.get(0).cue;
             if(created.isEmpty())throw new IOException("这些磁盘已在游戏库中，无需重复添加");
             boolean prepare=platform==98 && !game.startupReady && "auto".equals(game.startupPolicy);
             if(prepare){
@@ -414,7 +430,9 @@ final class GameLibrary {
             updateGame(id,current->{
                 Set<String> present=new HashSet<>();
                 for(Library.Disk disk:current.media)present.add(disk.file.getName());
-                if(!present.equals(old))throw new IOException("磁盘列表有变化，请重新选择");
+                if(!present.equals(old) || current.cds.size()!=oldCds)throw new IOException("磁盘列表有变化，请重新选择");
+                current.cds.addAll(staged.cds);
+                if(oldCds==0 && !staged.cds.isEmpty())current.cd=game.cd;
                 for(Library.Disk disk:game.media)if(!old.contains(disk.file.getName()))current.media.add(disk);
                 current.generatedMedia.putAll(game.generatedMedia);
                 copyInventory(game,current);
@@ -436,71 +454,64 @@ final class GameLibrary {
         }finally{if(directory(staged).isDirectory())deleteTree(directory(staged));}
         return find(id);
     }
-    private void stageDisk(Game staged,String name,InputStream input,long[] budget)throws Exception{
-        if(input==null || ++budget[0]>512)throw new IOException("磁盘无法读取或数量超限");
-        budget[1]+=addFile(staged,name,input,new HashSet<>());
-        if(budget[1]>8L<<30)throw new IOException("本次追加超过 8 GiB");
-    }
-    Game importZip(Uri uri) throws Exception { return importZip(uri,null); }
-    Game importZip(Uri uri, String title) throws Exception {
-        Game existing = source(uri.toString()); if (existing != null) return existing;
-        Game game = new Game(); game.source = uri.toString(); game.name = title == null ? stem(legacy.name(uri)) : title;
-        Set<String> seen = new HashSet<>(); int files = 0; long bytes = 0;
-        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
-            if (raw == null) throw new IOException("无法打开游戏包");
-            try (ZipInputStream zip = new ZipInputStream(raw, java.nio.charset.Charset.forName("windows-31j"))) {
-                ZipEntry entry;
-                while ((entry = zip.getNextEntry()) != null) {
-                    if (++files > 512) throw new IOException("游戏包文件过多");
-                    String path = entry.getName().replace('\\', '/');
-                    if (path.startsWith("/") || path.contains("../") || path.contains(":")) throw new IOException("游戏包路径无效");
-                    Library.ExpandedInput bounded = new Library.ExpandedInput(zip, 8L * 1024 * 1024 * 1024 - bytes);
-                    if (!entry.isDirectory()) addFile(game, path, bounded, seen);
-                    Library.drain(bounded); bytes += bounded.bytes;
-                }
-            }
-            return finish(game);
-        } catch (Exception error) { deleteTree(directory(game)); throw error; }
-    }
     Game importImages(List<Uri> selected, String title) throws Exception {
-        List<Uri> images = new ArrayList<>(new LinkedHashSet<>(selected));
-        if (images.isEmpty() || images.size() > 512) throw new IOException("请选择单款游戏的磁盘镜像");
+        List<GameImport> plans=GameImport.inspect(context,this,platform,selected,false);
+        if(plans.size()!=1)throw new IOException("请选择单款游戏的磁盘镜像");
+        return importSelection(plans.get(0),title);
+    }
+    Game importSelection(GameImport plan,String title) throws Exception {
         String name = title.trim();
         if (name.isEmpty() || name.length() > 80) throw new IOException("名称需为 1–80 个字符");
         List<String> locations = new ArrayList<>();
-        for (Uri uri : images) locations.add(uri.toString());
+        for (Uri uri : plan.sources) locations.add(uri.toString());
         Collections.sort(locations);
-        String sourceId = "images\n" + String.join("\n", locations);
+        String sourceId = plan.folder || plan.zip ? locations.get(0) : "images\n" + String.join("\n", locations);
         Game existing = source(sourceId); if (existing != null) return existing;
         Game game = new Game(); game.name = name; game.source = sourceId;
-        long bytes = 0;
         try {
-            for (Uri uri : images) {
-                String label = legacy.name(uri);
-                try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                    if (input == null) throw new IOException("无法读取：" + label);
-                    int before = game.media.size();
-                    bytes += addFile(game, label, input, new HashSet<>());
-                    if (game.media.size() == before) throw new IOException("PC-" + platform + " 不支持此镜像格式：" + label);
-                    if (bytes > 8L * 1024 * 1024 * 1024) throw new IOException("游戏镜像总大小超过导入上限");
+            if(plan.optical.present() && plan.images<=plan.optical.count())
+                throw new IOException("请同时选择引导盘、CUE 和全部 BIN，或从已有游戏中追加光盘");
+            stageSelection(game,plan,new long[2],false);
+            return finish(game);
+        } catch (Exception error) { deleteTree(directory(game)); throw error; }
+    }
+    private void stageSelection(Game game,GameImport plan,long[] budget,boolean append) throws Exception {
+        Set<String> seen=new HashSet<>();
+        CdRom.Plan cd=plan.optical;
+        Uri source=plan.sources.get(0);
+        if(plan.folder){
+            walk(game,source,DocumentsContract.getTreeDocumentId(source),"",seen,budget,0,cd,append);
+        }else if(plan.zip){
+            try(java.util.zip.ZipFile zip=GameImport.openArchive(context,source,8L<<30)){
+                Enumeration<? extends ZipEntry> entries=zip.entries();
+                while(entries.hasMoreElements()){
+                    ZipEntry entry=entries.nextElement();
+                    if(++budget[0]>512)throw new IOException("游戏包文件过多");
+                    String path=entry.getName().replace('\\','/');
+                    if(path.startsWith("/") || path.contains("../") || path.contains(":"))throw new IOException("游戏包路径无效");
+                    if(entry.isDirectory() || (append && !image(path) && !cd.accepts(path)))continue;
+                    if(entry.getSize()<0 || entry.getSize()>(8L<<30)-budget[1])throw new IOException("游戏包展开后超过 8 GiB");
+                    try(InputStream stream=zip.getInputStream(entry)){
+                        Library.ExpandedInput bounded=new Library.ExpandedInput(stream,entry.getSize());
+                        addFile(game,path,bounded,seen,cd);
+                        budget[1]+=entry.getSize();
+                    }
                 }
             }
-            return finish(game);
-        } catch (Exception error) { deleteTree(directory(game)); throw error; }
+        }else for(Uri uri:plan.sources){
+            String label=legacy.name(uri);
+            try(InputStream input=context.getContentResolver().openInputStream(uri)){
+                if(input==null || ++budget[0]>512)throw new IOException("磁盘无法读取或数量超限");
+                int before=game.media.size();
+                budget[1]+=addFile(game,label,input,seen,cd);
+                if(game.media.size()==before && !cd.accepts(label))throw new IOException("未识别的磁盘或 CUE 未引用的 BIN · "+label);
+                if(budget[1]>8L<<30)throw new IOException("游戏镜像总大小超过 8 GiB");
+            }
+        }
+        cd.finish(directory(game),game);
     }
-    Game importFolder(Uri uri) throws Exception { return importFolder(uri,null); }
-    Game importFolder(Uri uri, String title) throws Exception {
-        Game existing = source(uri.toString()); if (existing != null) return existing;
-        Game game = new Game(); game.source = uri.toString();
-        String document = DocumentsContract.getTreeDocumentId(uri);
-        Uri root = DocumentsContract.buildDocumentUriUsingTree(uri, document);
-        game.name = title == null ? legacy.name(root) : title;
-        try {
-            walk(game, uri, document, new HashSet<>(), new long[2], 0);
-            return finish(game);
-        } catch (Exception error) { deleteTree(directory(game)); throw error; }
-    }
-    private void walk(Game game, Uri tree, String document, Set<String> seen, long[] budget, int depth) throws Exception {
+    private void walk(Game game, Uri tree, String document, String parent, Set<String> seen, long[] budget, int depth,
+                      CdRom.Plan cd,boolean append) throws Exception {
         if (depth > 6) throw new IOException("游戏文件夹层级过深");
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, document);
         try (Cursor cursor = context.getContentResolver().query(children,
@@ -509,10 +520,12 @@ final class GameLibrary {
             while (cursor.moveToNext()) {
                 if (++budget[0] > 512) throw new IOException("请选择单个游戏的文件夹");
                 String id = cursor.getString(0), name = cursor.getString(1), mime = cursor.getString(2);
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { walk(game, tree, id, seen, budget, depth + 1); continue; }
+                String path=parent+name;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { walk(game, tree, id,path+"/",seen,budget,depth+1,cd,append); continue; }
+                if(append && !image(name) && !cd.accepts(path))continue;
                 try (InputStream input = context.getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
                     if (input == null) throw new IOException("无法读取：" + name);
-                    budget[1] += addFile(game, name, input, seen);
+                    budget[1] += addFile(game,path,input,seen,cd);
                     if (budget[1] > 8L * 1024 * 1024 * 1024) throw new IOException("游戏文件夹过大");
                 }
             }
@@ -588,6 +601,10 @@ final class GameLibrary {
             configuration += "startup_floppy_a=" + mediaPath(game, launchMedia.floppyA) + "\n";
             configuration += "startup_floppy_b=" + mediaPath(game, launchMedia.floppyB) + "\n";
             configuration += "startup_hard_disk=" + mediaPath(game, launchMedia.hardDisk) + "\n";
+            if(!launchMedia.cd.isEmpty()){
+                game.disc(launchMedia.cd).validate(directory(game));
+                configuration+="startup_cd_rom=cd/"+launchMedia.cd+"\n";
+            }
             configuration += "startup_boot_device=" + launchMedia.bootDevice + "\n";
             configuration += "startup_font=" + game.fontSelection + "\n";
         }
@@ -657,6 +674,7 @@ final class GameLibrary {
             }
             current.first = work.first; current.second = work.second;
             current.hardDisk = work.hardDisk; current.bootDevice = work.bootDevice;
+            current.cd=work.cd;
             current.firstIndex = work.firstIndex; current.secondIndex = work.secondIndex;
             current.startupPolicy = work.startupPolicy; current.startupSystem = work.startupSystem;
             current.startupEntry = work.startupEntry; current.startupInstance = work.startupInstance;

@@ -394,11 +394,10 @@ public final class MainActivity extends ComponentActivity {
                 DosLibrary.Draft draft=(DosLibrary.Draft)result[0];
                 draft.game.name=title;ui.openDos(draft,templates);
             },false);
-        }else perform("正在添加 "+plan.title+"…",()->plan.folder?selected.importFolder(uri,title):
-                plan.zip?selected.importZip(uri,title):selected.importImages(plan.sources,title),this::imported);
+        }else perform("正在添加 "+plan.title+"…",()->selected.importSelection(plan,title),this::imported);
     }
     private void imported(GameLibrary.Game game){
-        importCount++;importedDisks+=GameLibrary.media(game).size();
+        importCount++;importedDisks+=GameLibrary.media(game).size()+game.cds.size();
         imports.remove();nextImport();
     }
     private void chooseFile(int request, boolean multiple) {

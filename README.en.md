@@ -8,6 +8,8 @@ Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and 
 
 **v1.3 stable release**, for **ARM64 devices running Android 8.0 or later**.
 
+The source tree is at **v1.5** (versionCode 34). It adds automatic pairing of PC-98 boot disks with CUE/BIN CDs, a Debug panel, external mouse capture, and CRT filters. The downloads below still point to v1.3.
+
 - [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
 - [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
@@ -67,6 +69,12 @@ Rewind is optional and uses up to six checkpoints about ten seconds apart. Loadi
 
 Game details let you rename a game, adjust the machine and audio, export disks or remove the game. For a cover, use a PNG, JPEG, or WebP image named `cover`, `folder`, `front`, or `title`. You can also capture the current game screen through **菜单 → 截图 / 相册 / 画面 → 将当前画面设为封面**.
 
+## PC-98 CD-ROM and Debug
+
+Import a folder or ZIP containing a boot floppy or hard disk, the CUE sheet, all referenced BIN files and any matching font. You can also select the disk, CUE and BIN files together. The read-only drive supports a data track followed by audio tracks, multiple BINARY files, INDEX 00/01 and PREGAP. Paths are relative to the sheet and matched without regard to case. Automatic setup checks the DOS system and CD drivers. Some games boot from a prepared USER disk. Select the disc in **磁盘 → 启动环境与盘位 → 光驱** and restart. Saves retain their own disc selection.
+
+Open **菜单 → Debug · 运行调试** to pause, step a frame, observe live registers and media counters, view RAM, or examine recent events and DOS calls. A copied report includes disk names and guest paths. RAM is excluded. Review it before sharing.
+
 ## Controls
 
 Under **设置 → 外观**, switch between the classic list and a computer desktop, or assign keys and actions to the eight positions of the tool ball. Hold the ball during play to set a game-specific layout. Double-click a desktop shortcut to start or resume a game. The offline hardware exhibit lets you rotate a PC-9801VM2 or PC-8801mkIISR Model 30 and operate its drives, power switch, and keyboard.
@@ -76,6 +84,10 @@ In **存储清理**, select individual files or save slots to clean or compress.
 Tap the translucent floating button to expand or collapse the shortcuts. Drag it to either edge. Portrait and landscape positions are saved separately. The radial panel provides Esc, Enter, Space, quick save, quick load, keyboard, input mode, and menu. Back closes the expanded panel.
 
 Choose automatic configuration, virtual mouse, or swipe keys through **菜单 → 操作方式 / 鼠标**. Automatic configuration uses an applied preset, then the previous control mode, with swipe keys as the initial default. Complete guest mouse transactions offer a **试用鼠标** suggestion. Tap it to select and remember mouse mode for this game. Tap the in-game control-mode button to switch, or hold it to open settings. A pending switch takes effect when the current touch ends.
+
+In mouse mode, click the game with an external mouse to capture the pointer. The first click only captures it. Use the middle button, Back, or Ctrl+H to release. Opening the tool ball, pausing, or leaving the app also releases the pointer.
+
+Use **菜单 → 截图 / 相册 / 画面 → CRT 滤镜** to compare Original, Soft, and Classic on the same paused frame. Soft keeps text readable with light scanlines. Classic adds stronger scanlines and a fine phosphor mask. The selection defaults to Original and is remembered per game. Screenshots and save previews use the original pixels.
 
 **操作预设** provides keypad or arrow controls with Enter/Space, a mouse touchpad, and text-command input. Recognized titles offer a preset suggestion for confirmation and association with the imported game.
 

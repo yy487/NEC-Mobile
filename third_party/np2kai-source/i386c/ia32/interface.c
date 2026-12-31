@@ -119,6 +119,9 @@ ia32reset(void)
 void
 ia32shut(void)
 {
+#if defined(__LIBRETRO__)
+    { extern void necmobile_cpu_reset(const char*); necmobile_cpu_reset(NULL); }
+#endif
 	memset(&i386core.s, 0, offsetof(I386STAT, cpu_type));
 	ia32_initreg();
 #if defined(SUPPORT_IA32_HAXM)
@@ -266,6 +269,9 @@ ia32_panic(const char *str, ...)
 	msgbox("ia32_panic", buf);
 
 #if defined(IA32_REBOOT_ON_PANIC)
+#if defined(__LIBRETRO__)
+    { extern void necmobile_cpu_reset(const char*); necmobile_cpu_reset(buf); }
+#endif
 	VERBOSE(("ia32_panic: reboot"));
 	pccore_reset();
 	pcstat.screendispflag = 0;

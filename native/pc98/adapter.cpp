@@ -2,6 +2,7 @@
 #include "../machine_config.h"
 #include "libretro.h"
 #include "media_vfs.h"
+#include "cd_image.h"
 #include <dlfcn.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -37,6 +38,11 @@ static void (*configureMedia)(const char*, const char*, bool);
 static void (*completeMedia)();
 static const char* (*floppyPath)(unsigned);
 static bool (*hardDiskMounted)(const char*);
+static bool (*configureCd)(const char*,const NecCdV1*);
+static const char* (*cdPath)();
+static const char* (*registerSnapshot)();
+static std::unique_ptr<CdImage> cdImage;
+static std::string mountedCd;
 static NecHost host{};
 static std::string systemDirectory, saveDirectory;
 static std::map<std::string, std::string> options;
@@ -207,6 +213,10 @@ static void closeCore() {
     memoryRegions = nullptr;
     readMouseCounter = nullptr;
     configureMedia = nullptr;
+    configureCd = nullptr;
+    cdPath = registerSnapshot = nullptr;
+    cdImage.reset();
+    mountedCd.clear();
     loaded = initialized = false;
     disks = {};
     mountedHardDisk.clear();
@@ -262,6 +272,12 @@ static bool openCore(const char* directory, const char* disk, const char* second
     completeMedia = reinterpret_cast<decltype(completeMedia)>(dlsym(library,"necmobile_complete_media"));
     floppyPath = reinterpret_cast<decltype(floppyPath)>(dlsym(library,"necmobile_floppy_path"));
     hardDiskMounted = reinterpret_cast<decltype(hardDiskMounted)>(dlsym(library,"necmobile_hard_disk_mounted"));
+    configureCd = reinterpret_cast<decltype(configureCd)>(dlsym(library,"necmobile_cd_v1"));
+    cdPath = reinterpret_cast<decltype(cdPath)>(dlsym(library,"necmobile_cd_path"));
+    registerSnapshot = reinterpret_cast<decltype(registerSnapshot)>(dlsym(library,"necmobile_registers_v1"));
+    if (!configureCd || !cdPath || !registerSnapshot) {
+        host.message("Incompatible NP2kai CD/debug bridge"); closeCore(); return false;
+    }
     if (!saveMachine || !checkMachine || !loadMachine || !configureMidi || !configureSoundBios || !soundRomName || !fontResource || !completeMedia || !floppyPath || !hardDiskMounted || !readMouseCounter || !configureMedia) {
         host.message("PC-98 core bridge missing"); closeCore(); return false;
     }
@@ -276,6 +292,16 @@ static bool openCore(const char* directory, const char* disk, const char* second
     std::string floppyA = machineText(startup, "startup_floppy_a", legacyHard ? "" : disk);
     std::string floppyB = machineText(startup, "startup_floppy_b", secondDisk);
     std::string hardDisk = machineText(startup, "startup_hard_disk", legacyHard ? disk : "");
+    mountedCd = machineText(startup, "startup_cd_rom", "");
+    if (!mountedCd.empty()) {
+        cdImage = std::make_unique<CdImage>();
+        if (cdImage->open(mountedCd) <= 0) {
+            host.message("Invalid or missing CD-ROM CUE/BIN"); closeCore(); return false;
+        }
+    }
+    if (!configureCd(mountedCd.c_str(),cdImage ? cdImage->bridge() : nullptr)) {
+        host.message("Cannot configure IDE CD-ROM"); closeCore(); return false;
+    }
     configureMedia(floppyA.c_str(), floppyB.c_str(), machineText(startup, "startup_boot_device", hardDisk.empty() ? "floppy" : "hdd") == "hdd");
     p_retro_set_environment(environment);
     p_retro_set_video_refresh(video);
@@ -309,6 +335,10 @@ static bool openCore(const char* directory, const char* disk, const char* second
         host.message("PC-98 hard disk could not be mounted"); closeCore(); return false;
     }
     mountedHardDisk = hardDisk;
+    if (mountedCd != cdPath()) {
+        host.message("IDE CD-ROM could not be mounted"); closeCore(); return false;
+    }
+    if (cdImage) host.message("PC-98 IDE CD-ROM mounted (read-only)");
     host.message((std::string("PC-98 font loaded: ") + fontResource()).c_str());
     const char* rom = soundRomName();
     host.message((std::string("PC-98 sound BIOS loaded: ") + (rom && *rom ? rom : soundBiosEnabled ? "none" : "disabled")).c_str());
@@ -354,11 +384,21 @@ static void reset() { keys.fill(false); p_retro_reset(); }
 static double fps() { return refresh; }
 static bool enableMouse(bool) { return true; }
 static unsigned mouseReads() { return readMouseCounter ? readMouseCounter() : 0; }
-static const char* diskPath(int drive) { return floppyPath && drive >= 0 && drive < 2 ? floppyPath(drive) : ""; }
+static const char* diskPath(int drive) {
+    if (drive==2 && cdPath) return cdPath();
+    return floppyPath && drive >= 0 && drive < 2 ? floppyPath(drive) : "";
+}
+static const char* debugSnapshot() {
+    static std::string text;
+    text = registerSnapshot ? registerSnapshot() : "";
+    text += "\n";
+    text += cdImage && cdPath && mountedCd==cdPath() ? cdImage->summary() : "CD-ROM empty";
+    return text.c_str();
+}
 static bool saveState(const char* path) { return saveMachine && saveMachine(path); }
 static bool checkState(const char* path) { return checkMachine && checkMachine(path); }
 static bool loadState(const char* path) {
-    if (!loadMachine || !loadMachine(path)) return false;
+    if (!loadMachine || !loadMachine(path) || !cdPath || mountedCd!=cdPath()) return false;
     keys.fill(false); mouseX=mouseY=polledX=polledY=0; mouseButtons=0;
     variablesChanged = true;
     return true;
@@ -366,8 +406,8 @@ static bool loadState(const char* path) {
 static size_t memory(NecMemoryRegion* regions, size_t capacity) {
     return memoryRegions ? memoryRegions(regions, capacity) : 0;
 }
-extern "C" const NecCore* nec_core_v1() {
-    static const NecCore api{NEC_CORE_ABI,sizeof(NecCore),98,NEC_HARD_DISK|NEC_VERIFY_FLOPPY,
-        "NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory};
+extern "C" const NecCore* nec_core_v2() {
+    static const NecCore api{NEC_CORE_ABI,sizeof(NecCore),98,NEC_HARD_DISK|NEC_VERIFY_FLOPPY|NEC_CD_ROM,
+        "NP2kai / PC-98", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, diskPath, mouseReads, memory, debugSnapshot};
     return &api;
 }

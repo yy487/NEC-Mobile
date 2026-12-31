@@ -114,6 +114,8 @@ final class AppStorage {
             StateSlots slots=new StateSlots(dir);
             Map<File,String> references=new HashMap<>();
             for (Library.Disk disk:game.media) references.put(disk.file.getCanonicalFile(),"");
+            for(CdRom disc:game.cds)for(String member:disc.members())
+                references.put(new File(dir,"cd/"+member).getCanonicalFile(),"");
             Set<String> retained=new HashSet<>();
             boolean healthy=true;
             for(int slot=0;slot<=StateSlots.LAST_SLOT;slot++) {
@@ -138,6 +140,12 @@ final class AppStorage {
                         reason.startsWith(" · ")?reason.substring(3):reason,-1);
                 diskEntries.computeIfAbsent(file,k->new ArrayList<>()).add(diskRow);
                 known.putIfAbsent(file,diskRow);
+            }
+            for(CdRom disc:game.cds)for(String member:disc.members()){
+                File file=new File(dir,"cd/"+member).getCanonicalFile();
+                String reason=(disc.cue.equals(game.cd)?"默认 CD-ROM":"备用 CD-ROM")+" · 只读"+references.getOrDefault(file,"");
+                String part=member.equals(disc.cue)?"CUE":"BIN "+member.substring(15,member.length()-4);
+                known.put(file,new Entry(file,DISKS,owner,disc.name+" · "+part,MediaInput.allocated(file),Action.VIEW,reason,-1));
             }
             File stateDir=new File(dir,"states");
             for(File file:children(stateDir)) if(healthy && uuid(file.getName()) && !retained.contains(file.getName())) temporary.add(file);

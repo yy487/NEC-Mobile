@@ -24,6 +24,8 @@ final class PreparedLaunch {
         intent.putExtra("speed","ON".equals(game.machineOptions.get("host_fullspeed"))?0:
                 Integer.parseInt(game.machineOptions.getOrDefault("host_speed","100")));
         intent.putExtra("directory", directory.getAbsolutePath());
+        intent.putExtra("cd",media.cd);
+        intent.putExtra("bootHard",media.hardDisk==null?"":media.hardDisk.file);
         intent.putExtra("resourceWarning", warning);
         intent.putExtra("shortDirections", platform == 98 && !"8".equals(game.machineOptions.get("startup_direction_frames")));
         intent.putExtra("displayAspect", game.machineOptions.getOrDefault("display_aspect", "4:3"));

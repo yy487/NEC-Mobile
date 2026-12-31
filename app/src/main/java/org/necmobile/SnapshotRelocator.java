@@ -30,6 +30,7 @@ final class SnapshotRelocator {
         if(path.isEmpty())return "";
         String name=media.get(canonical(path));
         if(name==null)throw new IOException("备份中的即时档引用了未备份的磁盘");
+        if(name.startsWith("cd/"))return name;
         // GameLibrary.resolve() canonicalizes media independently of the host directory.
         return new File(newDirectory,"media/"+name).getCanonicalPath();
     }
@@ -57,6 +58,8 @@ final class SnapshotRelocator {
             check(Arrays.equals(raw[i],value[i].getBytes(StandardCharsets.UTF_8)));
         }
         String a=disk(value[2]), b=disk(value[4]), hard=disk(value[6]);
+        String cue=CdRom.configured(value[1]);
+        String cd=cue.isEmpty()?"":disk("cd/"+cue);
         StringBuilder cfg=new StringBuilder();
         for(String line:value[1].split("\n")){
             if(line.isEmpty())continue;
@@ -95,7 +98,7 @@ final class SnapshotRelocator {
                 DataInputStream in=new DataInputStream(compressed.isFile() ? new GZIPInputStream(source,65536) : source);
                 FileOutputStream output=new FileOutputStream(target);
                 GZIPOutputStream out=new GZIPOutputStream(output,65536){{def.setLevel(Deflater.BEST_SPEED);}}){
-                rewriteNp2(in,out,a,b,hard);
+                rewriteNp2(in,out,a,b,hard,cd);
                 out.finish();
                 output.getFD().sync();
             }
@@ -132,7 +135,7 @@ final class SnapshotRelocator {
         System.arraycopy(bytes,0,record,0,bytes.length);
         out.write(record);
     }
-    private void rewriteNp2(DataInputStream in,OutputStream out,String a,String b,String hard) throws IOException {
+    private void rewriteNp2(DataInputStream in,OutputStream out,String a,String b,String hard,String cd) throws IOException {
         byte[] header=new byte[48], section=new byte[16], buffer=new byte[65536];
         in.readFully(header);
         check(new String(header,0,16,StandardCharsets.US_ASCII).equals("Neko Project II\0") && le32(header,44)==10850);
@@ -160,12 +163,14 @@ final class SnapshotRelocator {
                 in.readFully(devices);
                 out.write(devices);
                 int used=12;
-                for(byte type:devices)if(type!=0){
+                if(!cd.isEmpty())check(devices[2]==2);
+                for(int i=0;i<devices.length;i++)if(devices[i]!=0){
+                    byte type=devices[i];
                     check(type==2 || (type==1 && !hdd && !hard.isEmpty()));
                     if(type==1)hdd=true;
                     used+=RECORD;
                     check(used<=size);
-                    pathRecord(in,out,type==1?hard:"");
+                    pathRecord(in,out,type==1?hard:i==2?cd:"");
                 }
                 check(used==size);
                 left-=size;

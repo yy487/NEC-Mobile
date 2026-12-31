@@ -9,6 +9,7 @@ void configure(const MachineConfig& settings, double speed, bool unlimited, Midi
                const std::atomic<bool>& paused, const std::atomic<bool>& stopping, void (*report)(const char*));
 void closeAudio();
 void setSpeed(double scale,bool unlimited);
+void setCrt(int mode);
 jintArray pixels(JNIEnv* env);
 void audio(const int16_t* samples,size_t frames,unsigned rate);
 std::string audioInfo();

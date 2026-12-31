@@ -1,4 +1,5 @@
 #include "host_output.h"
+#include "crt_filter.h"
 #include <android/native_window_jni.h>
 #include <aaudio/AAudio.h>
 #include <array>
@@ -21,6 +22,7 @@ ANativeWindow* window;
 std::vector<uint32_t> lastFrame;
 unsigned frameW,frameH;
 unsigned width, height;
+int filter;
 std::atomic<unsigned> size{0};
 Clock::time_point lastVideo, retry;
 std::atomic<int> deviceId{0};
@@ -92,7 +94,7 @@ void configure(const MachineConfig& settings,double scale,bool unlimited,MidiSyn
     paused=&pauseFlag; stopping=&stopFlag; midi=&synth; message=report;
     speed=scale; fullSpeed=unlimited; audible=false;
     size.store(0); lastVideo={}; deviceId.store(0);
-    {std::lock_guard<std::mutex> lock(windowMutex);lastFrame.clear();}
+    {std::lock_guard<std::mutex> lock(windowMutex);lastFrame.clear();filter=crt::Off;}
     volume=machineInt(settings,"output_volume",100,0,100);
     requested=machineInt(settings,"audio_rate",0,0,96000);
     bufferMs=machineInt(settings,"audio_buffer_ms",40,10,200);
@@ -176,19 +178,36 @@ bool wantVideo(unsigned w,unsigned h){
     }
     return true;
 }
-void video(const uint32_t* pixels,unsigned w,unsigned h){
-    std::lock_guard<std::mutex> lock(windowMutex);
-    lastFrame.assign(pixels,pixels+size_t(w)*h);frameW=w;frameH=h;
+static void present(const uint32_t* pixels,unsigned w,unsigned h) {
     if(!window)return;
-    if(width!=w || height!=h){
-        if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888))return;
-        width=w;height=h;
+    unsigned scale=filter==crt::Off ? 1 : 2;
+    if(width!=w*scale || height!=h*scale){
+        if(ANativeWindow_setBuffersGeometry(window,w*scale,h*scale,WINDOW_FORMAT_RGBA_8888)){
+            if(scale==1 || ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888))return;
+            scale=1;
+            filter=crt::Off;
+            message("CRT surface unavailable");
+        }
+        width=w*scale;height=h*scale;
     }
     ANativeWindow_Buffer dest{};
     if(ANativeWindow_lock(window,&dest,nullptr))return;
-    if(dest.width>=int(w) && dest.height>=int(h)){
-        for(unsigned y=0;y<h;y++)memcpy(static_cast<uint32_t*>(dest.bits)+y*dest.stride,pixels+y*w,w*4);
+    if(dest.width>=int(width) && dest.height>=int(height) && dest.stride>=int(width)){
+        auto* out=static_cast<uint32_t*>(dest.bits);
+        if(scale==2) crt::render(pixels,w,h,out,dest.stride,filter);
+        else for(unsigned y=0;y<h;y++)memcpy(out+y*dest.stride,pixels+y*w,w*4);
     }
     ANativeWindow_unlockAndPost(window);
+}
+void setCrt(int mode){
+    std::lock_guard<std::mutex> lock(windowMutex);
+    filter=crt::mode(mode);
+    // The picker can compare a paused frame without stepping the guest.
+    if(!lastFrame.empty())present(lastFrame.data(),frameW,frameH);
+}
+void video(const uint32_t* pixels,unsigned w,unsigned h){
+    std::lock_guard<std::mutex> lock(windowMutex);
+    lastFrame.assign(pixels,pixels+size_t(w)*h);frameW=w;frameH=h;
+    present(pixels,w,h);
 }
 }

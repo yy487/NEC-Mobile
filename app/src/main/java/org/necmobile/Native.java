@@ -22,7 +22,16 @@ final class Native {
     static native String state(String folder, boolean load);
     static native String checkpoint(String folder);
     static native void speed(int percent);
-    static native byte[] dosAccess();
+    static native void crt(int mode);
+    static native byte[] debug(int action, int address, int bank);
+    // Keep the existing instrumentation's DOS-only view.
+    static byte[] dosAccess(){
+        byte[] bytes=debug(0,0,-1);
+        if(bytes!=null)for(int i=bytes.length-1;i>=0;i--)if(bytes[i]=='\f')
+            return java.util.Arrays.copyOfRange(bytes,i+1,bytes.length);
+        return new byte[0];
+    }
+    static native int cdInfo(String cue);
     private static native int[] framePixels();
     static android.graphics.Bitmap frameBitmap(){
         int[] pixels=framePixels();

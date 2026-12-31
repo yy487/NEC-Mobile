@@ -19,29 +19,34 @@ final class GameImport {
     final String title;
     final boolean folder, zip;
     int images, programs;
+    final CdRom.Plan optical=new CdRom.Plan();
     private int inspected;
     GameImport(List<Uri> sources,String title,boolean folder,boolean zip){
         this.sources=new ArrayList<>(sources);this.title=title.isEmpty()?"游戏":title.substring(0,Math.min(80,title.length()));
         this.folder=folder;this.zip=zip;
     }
-    boolean mixed(){return images>0 && programs>0;}
+    boolean mixed(){return images>0 && programs>0 && !optical.present();}
     static List<GameImport> inspect(Context context,GameLibrary library,int platform,List<Uri> selection,boolean folder) throws Exception {
         if(selection.isEmpty()||selection.size()>512)throw new IOException("请选择一款游戏的磁盘，或一个或多个游戏 ZIP");
         List<GameImport> plans=new ArrayList<>();
         List<Uri> loose=new ArrayList<>();List<String> names=new ArrayList<>();
+        Set<Uri> bins=new HashSet<>();
         for(Uri uri:new LinkedHashSet<>(selection)){
             if(folder){
                 String id=DocumentsContract.getTreeDocumentId(uri);
                 String label=library.legacy.name(DocumentsContract.buildDocumentUriUsingTree(uri,id));
                 GameImport plan=new GameImport(Collections.singletonList(uri),label,true,false);
-                plan.walk(context,platform,uri,id,0);plans.add(plan);continue;
+                plan.walk(context,platform,uri,id,"",0);plans.add(plan);continue;
             }
             String name=library.legacy.name(uri);
             byte[] prefix=prefix(context,uri);
             boolean packed=prefix.length>=4 && prefix[0]=='P' && prefix[1]=='K' &&
                     ((prefix[2]==3 && prefix[3]==4)||(prefix[2]==5 && prefix[3]==6));
             if(!packed && !name.toLowerCase(Locale.ROOT).endsWith(".zip")){
-                if(DiskFormats.extension(platform,name,prefix).isEmpty()) throw new IOException("PC-"+platform+" 无法直接导入 "+name+"。请选择磁盘镜像、游戏 ZIP 或游戏文件夹");
+                String extension=DiskFormats.extension(platform,name,prefix);
+                if(platform==98 && extension.isEmpty() && name.matches("(?i).+\\.bin"))bins.add(uri);
+                if(!bins.contains(uri) && !(platform==98 && name.matches("(?i).+\\.cue")) && extension.isEmpty())
+                    throw new IOException("PC-"+platform+" 无法直接导入 "+name+"。请选择磁盘镜像、游戏 ZIP 或游戏文件夹");
                 loose.add(uri);names.add(name);continue;
             }
             GameImport plan=new GameImport(Collections.singletonList(uri),stem(name),false,true);
@@ -50,8 +55,8 @@ final class GameImport {
                 Enumeration<? extends ZipEntry> entries=archive.entries();
                 while(entries.hasMoreElements()){
                     ZipEntry e=entries.nextElement();if(e.isDirectory())continue;
-                    String path=e.getName().replace('\\','/');String leaf=path.substring(path.lastIndexOf('/')+1);
-                    plan.count(platform,leaf,()->archive.getInputStream(e));
+                    String path=e.getName().replace('\\','/');
+                    plan.count(platform,path,()->archive.getInputStream(e));
                 }
             }catch(ZipException invalid){throw new IOException(name+" 不是可读取的游戏 ZIP",invalid);}
             plans.add(plan);
@@ -70,7 +75,16 @@ final class GameImport {
                 }
                 if(parent!=null)title=parent.substring(Math.max(parent.lastIndexOf(':'),parent.lastIndexOf('/'))+1);
             }
-            GameImport plan=new GameImport(loose,title,false,false);plan.images=loose.size();plans.add(0,plan);
+            GameImport plan=new GameImport(loose,title,false,false);
+            for(int i=0;i<loose.size();i++){
+                Uri file=loose.get(i);
+                String name=names.get(i);
+                if(platform==98 && name.matches("(?i).+\\.cue"))
+                    plan.count(platform,name,()->context.getContentResolver().openInputStream(file));
+                else if(!bins.contains(file))plan.images++;
+            }
+            if(!plan.optical.present() && plan.images<loose.size())throw new IOException("光盘 BIN 需要一起选择配套的 CUE 和引导盘");
+            plans.add(0,plan);
         }
         for(GameImport plan:plans) if(plan.images+plan.programs==0)
             throw new IOException(plan.title+" 中没有找到 PC-"+platform+" 磁盘镜像"+(platform==98?"或 DOS 启动文件":""));
@@ -84,9 +98,14 @@ final class GameImport {
         }
     }
     private interface Open {InputStream get() throws IOException;}
-    private void count(int platform,String leaf,Open open) throws IOException{
+    private void count(int platform,String path,Open open) throws IOException{
+        String leaf=path.substring(path.lastIndexOf('/')+1);
         if(DiskFormats.accepts(platform,leaf)){images++;return;}
         if(platform!=98)return;
+        if(leaf.matches("(?i).+\\.cue")){
+            try(InputStream input=open.get()){optical.add(path,input);}
+            images++;return;
+        }
         if(leaf.matches("(?i).+\\.(bat|exe|com)")){programs++;return;}
         // Some old NFD dumps have lost their extension.
         try(InputStream input=open.get()){
@@ -94,7 +113,7 @@ final class GameImport {
             if(!DiskFormats.extension(platform,leaf,DiskFormats.prefix(new BufferedInputStream(input,64))).isEmpty())images++;
         }
     }
-    private void walk(Context context,int platform,Uri tree,String document,int depth) throws Exception{
+    private void walk(Context context,int platform,Uri tree,String document,String parent,int depth) throws Exception{
         if(depth>12)throw new IOException("游戏目录层级过深");
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,document);
         String[] columns={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE};
@@ -103,8 +122,9 @@ final class GameImport {
             while(cursor.moveToNext()){
                 if(++inspected>2048)throw new IOException("请选择单款游戏的文件夹");
                 String id=cursor.getString(0);
-                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))walk(context,platform,tree,id,depth+1);
-                else count(platform,cursor.getString(1),()->context.getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree,id)));
+                String path=parent+cursor.getString(1);
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))walk(context,platform,tree,id,path+"/",depth+1);
+                else count(platform,path,()->context.getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree,id)));
             }
         }
     }

@@ -17,7 +17,9 @@ inline std::string stateHardwareConfig(const std::string& config) {
     std::map<std::string,std::string> hardware;
     while (std::getline(input,line)) {
         std::string key=line.substr(0,line.find('='));
-        if (hostSetting(key)) continue;
+        // The CD is read-only and fixed for this boot. A different disc
+        // requires a restart. Pre-CD snapshots imply an empty drive.
+        if (hostSetting(key) && !(key=="startup_cd_rom" && line!="startup_cd_rom=")) continue;
         hardware[key] = line.substr(line.find('=') + 1);
     }
     // Older states omit options which were fixed at these values in 0.25.

@@ -39,7 +39,12 @@ BRESULT sxsicd_open(SXSIDEV sxsi, const OEMCHAR *fname) {
 	//	とりあえず拡張子で判断
 	ext = file_getext(fname);
 	if (!file_cmpname(ext, str_cue)) {			//	CUEシート(*.cue)
+#if defined(__LIBRETRO__)
+        extern BRESULT necmobile_open_cue(SXSIDEV, const OEMCHAR*);
+        return necmobile_open_cue(sxsi, fname);
+#else
 		return(opencue(sxsi, fname));
+#endif
 	}
 	else if (!file_cmpname(ext, str_ccd)) {		//	CloneCD(*.ccd)に対応
 		return(openccd(sxsi, fname));
@@ -84,6 +89,11 @@ BRESULT sxsicd_readraw(SXSIDEV sxsi, FILEPOS pos, void *buf) {
 //	UINT64	trk_offset;
 	
 	int isPhysicalCD = 0;
+#if defined(__LIBRETRO__)
+    extern int necmobile_raw_sector(SXSIDEV, FILEPOS, void*);
+    int result = necmobile_raw_sector(sxsi, pos, buf);
+    if (result >= 0) return (BRESULT)result;
+#endif
 
 	//	範囲外は失敗
 	if ((pos < 0) || (sxsi->totals < pos)) {

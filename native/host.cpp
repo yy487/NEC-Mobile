@@ -1,4 +1,5 @@
 #include "core_api.h"
+#include "debug_session.h"
 #include "machine_config.h"
 #include "midi_synth.h"
 #include "snapshot_meta.h"
@@ -44,25 +45,16 @@ std::array<int, 2> driveIndices{};
 MidiSynth midiSynth;
 struct Command { int type, a = 0, b = 0, c = 0; std::string path; std::shared_ptr<std::promise<std::string>> result; std::vector<int64_t> numbers; };
 std::deque<Command> commands;
-enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Checkpoint, Speed };
+enum { Key, Mouse, Mount, Flush, Reset, Pause, Resume, ReleaseKeys, ReopenAudio, SaveState, LoadState, MemoryEdit, Checkpoint, Speed, Debug, Crt };
 
-// One short, in-memory trail per session. Preserve OEM bytes up to the Java boundary.
-std::deque<std::string> dosLog;
+DebugSession diagnostics;
 void dosFile(unsigned op,const char* name,int result){
-    const char* kind=op==0x3b?"CD":op==0x3c?"CREATE":op==0x41?"DELETE":op==0x4b?"EXEC":
-                     op==0x4e?"FIND":op==0x43?"ATTR":op==0x56?"RENAME":"OPEN";
-    std::string base=std::string(kind)+" "+name;
-    std::lock_guard<std::mutex> lock(statusMutex);
-    if(result>=0 && !dosLog.empty() && dosLog.back()==base)dosLog.pop_back();
-    if(result>=0)base+=result==0?" [OK]":" [DOS "+std::to_string(result)+"]";
-    if(!dosLog.empty() && dosLog.back()==base)return;
-    if(dosLog.size()>=96)dosLog.pop_front();
-    dosLog.emplace_back(std::move(base));
+    diagnostics.file(op,name,result);
 }
 
 void message(const char* text) {
     if (!text) return;
-    __android_log_write(ANDROID_LOG_INFO, "NECMobile", text);
+    diagnostics.event(text);
     std::lock_guard<std::mutex> lock(statusMutex);
     status = text;
     if (status.rfind("PC-98 config:", 0) == 0 || status.rfind("PC-88 config:", 0) == 0 || status.rfind("PC-98 sound BIOS loaded:", 0) == 0 || status.rfind("PC-98 font loaded:", 0) == 0) {
@@ -168,7 +160,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         if (!hardDiskPath.empty()) current.config+="host_hard_disk="+hardDiskPath+"\n";
         double hostSpeed = machineInt(configuration,"host_speed",100,50,200) / 100.0;
         bool fullSpeed = machineText(configuration,"host_fullspeed","OFF") == "ON";
-        { std::lock_guard<std::mutex> lock(statusMutex);dosLog.clear(); }
+        diagnostics.begin();
         output::configure(configuration,hostSpeed,fullSpeed,midiSynth,paused,stopping,message);
         if (machineText(configuration,"midi_enabled","OFF")=="ON") {
             if (!midiSynth.open(machineText(configuration,"midi_soundfont",""),machineInt(configuration,"midi_volume",80,0,100)))
@@ -178,10 +170,11 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         if(platform!=88 && platform!=98)throw std::runtime_error("Unsupported machine");
         library = dlopen(platform == 88 ? "libpc88.so" : "libpc98.so", RTLD_NOW | RTLD_LOCAL);
         if (!library) throw std::runtime_error(dlerror());
-        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v1"));
+        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v2"));
         if (!entry) throw std::runtime_error("Native core entry is missing");
         const NecCore* api=entry();
         if(!api || api->version!=NEC_CORE_ABI || api->size!=sizeof(NecCore) || api->platform!=uint32_t(platform) ||
+           !api->debug || (platform==98 && !(api->capabilities&NEC_CD_ROM)) ||
            ((api->capabilities&NEC_VERIFY_FLOPPY) && !api->diskPath) || (!hardDiskPath.empty() && !(api->capabilities&NEC_HARD_DISK)))
             throw std::runtime_error("Native core API mismatch");
         core=api;
@@ -192,7 +185,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 static thread_local bool midiReceived=false;
                 if (midiSynth.enabled()) { if (!midiReceived) { midiReceived=true; message("MIDI hardware output active"); } midiSynth.write(byte); }
             }, [](const char* text) {
-                __android_log_write(ANDROID_LOG_WARN, "NECMobile", text);
+                diagnostics.event(text);
                 std::lock_guard<std::mutex> lock(statusMutex);
                 startupWarning = text;
             }, output::wantVideo,dosFile})) {
@@ -227,6 +220,18 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         unsigned lastMouseReads = core->mouseReads ? core->mouseReads() : 0;
         auto next = std::chrono::steady_clock::now();
         auto lastFlush = next;
+        auto advance = [&] {
+            input.frame(*core,shortDirections);
+            editor.tick();
+            diagnostics.frame();
+            core->frame();
+            editor.tick();
+            if (core->mouseReads) {
+                unsigned reads = core->mouseReads();
+                if (reads != lastMouseReads) guestMouseActive.store(true);
+                lastMouseReads = reads;
+            }
+        };
         while (!stopping.load()) {
             pending.clear();
             {
@@ -289,6 +294,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 case Resume: if (!stateBroken) paused.store(false); next = std::chrono::steady_clock::now(); message("Running"); break;
                 case ReleaseKeys: releaseKeys(); break;
                 case ReopenAudio: closeAudio(); break;
+                case Crt: output::setCrt(command.a); break;
                 case Speed:
                     fullSpeed=command.a==0;
                     hostSpeed=fullSpeed ? 1.0 : std::clamp(command.a,50,200)/100.0;
@@ -313,6 +319,16 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                     if(command.type!=Checkpoint)message(result.empty() ? (command.type==SaveState ? "State saved" : "State loaded") : result.c_str());
                     next=std::chrono::steady_clock::now(); break;
                 }
+                case Debug: {
+                    if (command.a==1 && (!paused.load() || stateBroken)) {
+                        command.result->set_value("Step unavailable");
+                        break;
+                    }
+                    if (command.a==1) advance();
+                    if (command.a==2) diagnostics.clear();
+                    command.result->set_value(diagnostics.capture(core,uint32_t(command.b),command.c));
+                    break;
+                }
                 case MemoryEdit: {
                     std::string result;
                     if (!paused.load() && command.a != 0 && command.a != 6 && command.a != 7)
@@ -334,15 +350,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
                 wake.wait_until(lock, next, [] { return stopping.load() || !commands.empty(); });
                 continue;
             }
-            input.frame(*core,shortDirections);
-            editor.tick();
-            core->frame();
-            editor.tick();
-            if (core->mouseReads) {
-                unsigned reads = core->mouseReads();
-                if (reads != lastMouseReads) guestMouseActive.store(true);
-                lastMouseReads = reads;
-            }
+            advance();
             now = std::chrono::steady_clock::now();
             if (now - lastFlush > std::chrono::seconds(2)) {
                 if (!core->flush()) message("Disk write failed");
@@ -444,14 +452,22 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_necmobile_Native_snapshotInfo
     }
     return result;
 }
-extern "C" JNIEXPORT jbyteArray JNICALL Java_org_necmobile_Native_dosAccess(JNIEnv* env,jclass){
-    std::string lines;
-    {std::lock_guard<std::mutex> lock(statusMutex);for(const auto& item:dosLog)lines+=item+"\n";}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_necmobile_Native_debug(JNIEnv* env,jclass,jint action,jint address,jint bank) try {
+    auto result=std::make_shared<std::promise<std::string>>();
+    auto done=result->get_future();
+    {
+        std::lock_guard<std::mutex> lock(commandMutex);
+        if (!workerRunning.load() || stopping.load() || action<0 || action>2) return nullptr;
+        commands.push_back({Debug,action,address,bank,{},result});
+    }
+    wake.notify_one();
+    std::string lines=done.get();
     auto array=env->NewByteArray(jsize(lines.size()));
     if(array)env->SetByteArrayRegion(array,0,jsize(lines.size()),reinterpret_cast<const jbyte*>(lines.data()));
     return array;
-}
+} catch (...) { return nullptr; }
 extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_speed(JNIEnv*,jclass,jint percent){enqueue({Speed,percent});}
+extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_crt(JNIEnv*,jclass,jint mode){enqueue({Crt,mode});}
 extern "C" JNIEXPORT jintArray JNICALL Java_org_necmobile_Native_framePixels(JNIEnv* env,jclass){return output::pixels(env);}
 static jstring doState(JNIEnv* env,jstring folder,int type) {
     auto result=std::make_shared<std::promise<std::string>>(); auto future=result->get_future();

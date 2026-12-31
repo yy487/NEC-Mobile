@@ -4,7 +4,7 @@ package org.necmobile;
 final class PlayerSession {
     private enum Phase { STARTING, RESTORING, ACTIVE, OPERATION, AUTO_SAVE, FAILED }
     private Phase phase=Phase.STARTING;
-    boolean userPaused, resumed, focusGranted, appliedPause=true, everRunning;
+    boolean userPaused, resumed, focusGranted, appliedPause=true, everRunning, debugLive;
     int openDialogs;
     long revision;
     volatile long autoSavedRevision=-1;
@@ -20,7 +20,7 @@ final class PlayerSession {
     void beginOperation(){phase=Phase.OPERATION;}
     void finishOperation(){phase=Phase.ACTIVE;}
     boolean shouldPause(){
-        return !ready() || userPaused || !resumed || !focusGranted || openDialogs>0;
+        return !ready() || !resumed || !focusGranted || (!(debugLive && openDialogs==1) && (userPaused || openDialogs>0));
     }
     boolean applyPause(boolean pause){
         if(appliedPause==pause)return false;

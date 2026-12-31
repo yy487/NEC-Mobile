@@ -89,6 +89,12 @@ exception(int num, int error_code)
 #endif
 
 	CPU_STAT_EXCEPTION_COUNTER_INC();
+#if defined(__LIBRETRO__)
+    if (CPU_STAT_EXCEPTION_COUNTER==1) {
+        extern void necmobile_fault(unsigned,unsigned,unsigned,unsigned);
+        necmobile_fault(num,error_code,CPU_CS,CPU_PREV_EIP);
+    }
+#endif
 	if ((CPU_STAT_EXCEPTION_COUNTER >= 3) 
 	 || (CPU_STAT_EXCEPTION_COUNTER == 2 && CPU_STAT_PREV_EXCEPTION == DF_EXCEPTION)) {
 		/* Triple fault */

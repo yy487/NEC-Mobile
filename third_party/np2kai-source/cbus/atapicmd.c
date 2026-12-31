@@ -210,6 +210,9 @@ void atapicmd_a0(IDEDRV drv) {
 	UINT8	cmd;
 
 	cmd = drv->buf[0];
+#if defined(__LIBRETRO__)
+    { extern void necmobile_atapi_packet(unsigned); necmobile_atapi_packet(cmd); }
+#endif
 	switch (cmd) {
 	case 0x00:		// test unit ready
 		TRACEOUT(("atapicmd: test unit ready"));

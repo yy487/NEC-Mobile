@@ -71,6 +71,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private FloatingTools floatingTools;
     private final List<Button> toolKeys = new ArrayList<>();
     private MousePad mousePad;
+    private PhysicalMouse physicalMouse;
     private SwipeKeys swipeKeys;
     private final Runnable holdSwipe = () -> { if (touchKeysAllowed()) swipeKeys.hold(SystemClock.uptimeMillis()); };
     private final List<Button> mouseKeys = new ArrayList<>();
@@ -80,7 +81,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private static final int INPUT_AUTO = 0, INPUT_MOUSE = 1, INPUT_KEYS = 2;
     private int inputMode, tapKey;
     private int automaticInput, pendingInput = -1, touchPointers;
-    private boolean mouseSuggested;
+    private boolean mouseSuggested,detectCdMouse;
     private Button inputSwitch;
     private final Map<View,Integer> touchedKeys = new HashMap<>();
     private InputPresets.Preset inputPreset, suggestedPreset;
@@ -96,7 +97,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private AudioFocusRequest audioFocus;
     private MemoryEditorUi memoryEditor;
     private String displayAspect;
-    private int lastGeometry;
+    private int lastGeometry,crtMode;
     private final Runnable rebuildAudio = () -> { if (nativeStarted && !closing) Native.audioChanged(); };
     private final AudioDeviceCallback audioDevices = new AudioDeviceCallback() {
         @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices) { routeChanged(); }
@@ -104,7 +105,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     };
     private final BroadcastReceiver noisyAudio = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            session.userPaused = true; applyPause();
+            session.debugLive=false;session.userPaused = true; applyPause();
             if (session.resumed) Toast.makeText(PlayerActivity.this, "耳机已断开，游戏已暂停，可从菜单继续", Toast.LENGTH_LONG).show();
         }
     };
@@ -141,6 +142,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 case "Disk already in other drive": case "Disk mount failed; drive empty": text = null; break;
                 case "Disk write failed": text = "磁盘写入失败"; break;
                 case "Reset": text = "已复位"; break;
+                case "CRT surface unavailable": crtMode=0; text="设备不支持当前滤镜，已切回原画"; break;
                 case "Audio unavailable; emulation continues muted": text = "音频暂不可用，正在尝试恢复"; break;
                 default: text = text.contains("failed") ? text : null;
             }
@@ -179,11 +181,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         tapKey = input.getInt(inputPreference + ".tap", 13) == 32 ? 32 : 13;
         keypadDirections = input.getBoolean(inputPreference + ".keypad", true);
         inputPreset = InputPresets.find(input.getString(inputPreference + ".preset", ""));
+        detectCdMouse=platform==98 && !android.text.TextUtils.isEmpty(getIntent().getStringExtra("cd")) &&
+            inputMode==INPUT_AUTO && inputPreset==null && !input.contains(inputPreference+".last");
         automaticInput = inputPreset == null ? input.getInt(inputPreference + ".last", INPUT_KEYS) : inputPreset.mouse ? INPUT_MOUSE : INPUT_KEYS;
         automaticInput = automaticInput == INPUT_MOUSE ? INPUT_MOUSE : INPUT_KEYS;
         mouseEnabled = (inputMode == INPUT_AUTO ? automaticInput : inputMode) == INPUT_MOUSE;
         fullKeyboard = input.getBoolean(inputPreference + ".fullKeyboard", false);
         mouseSpeed = Math.max(0, Math.min(2, getSharedPreferences("player", MODE_PRIVATE).getInt("mouseSpeed", 1)));
+        crtMode=CrtPicker.valid(input.getInt(inputPreference+".crt",0));
         gameName = getIntent().getStringExtra("gameName");
         if (gameName == null) gameName = "PC-" + platform;
         suggestedPreset = InputPresets.candidate(platform, gameName);
@@ -216,22 +221,29 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             }
         };
         screen.setBackgroundColor(Color.BLACK);
-        surface = new SurfaceView(this);
+        surface = new SurfaceView(this) {
+            @Override public void onPointerCaptureChange(boolean captured) {
+                super.onPointerCaptureChange(captured);
+                if(physicalMouse!=null)physicalMouse.captureChanged(captured);
+            }
+        };
         surface.getHolder().addCallback(this);
         surface.setFocusable(true); surface.setFocusableInTouchMode(true);
         screen.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         swipeKeys = new SwipeKeys(24, Native::key);
         swipeKeys.keypad(keypadDirections);
+        physicalMouse=new PhysicalMouse(surface,()->mouseAllowed() && session.openDialogs==0 &&
+                controls.getVisibility()!=View.VISIBLE && !floatingTools.isExpanded(),()->mouseSpeed,this::sendMouse);
         mousePad = new MousePad(ViewConfiguration.get(this).getScaledTouchSlop(), new MousePad.Sink() {
             public void move(int x, int y) {
-                if (mouseAllowed()) Native.mouse(x, y, mouseButtons | gestureButtons);
+                if (mouseAllowed()) sendMouse(x,y);
                 else if (touchKeysAllowed() && swipeKeys.move(x, y, SystemClock.uptimeMillis())) {
                     handler.removeCallbacks(holdSwipe);
                     handler.postDelayed(holdSwipe, SwipeKeys.HOLD_DELAY_MS);
                 }
             }
-            public void buttons(int mask) { gestureButtons = mask; if (mouseAllowed()) Native.mouse(0, 0, mouseButtons | gestureButtons); }
+            public void buttons(int mask) { gestureButtons = mask; sendMouse(0,0); }
             public void click(int mask) {
                 if (mouseAllowed()) {
                     clickMouse(mask);
@@ -243,6 +255,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
         zoom=new ScreenZoom(surface);
         screen.setOnTouchListener(this::padTouch);
+        screen.setOnGenericMotionListener((v,event)->mouseEnabled && physicalMouse.pointer(event));
         controls = new ScrollView(this) {
             @Override protected void onMeasure(int width, int height) {
                 boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
@@ -267,14 +280,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         touchClick[0] = true; view.performClick(); touchClick[0] = false;
                     }
                 }
-                Native.mouse(0, 0, mouseButtons | gestureButtons);
+                sendMouse(0,0);
                 applyPendingInput(); refreshInputButton(); return true;
             });
             mouseKeys.add(button); mouseDock.addView(button, new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 38)));
         }
         mouseDock.setAlpha(0.86f); mouseDock.setVisibility(mouseEnabled ? View.VISIBLE : View.GONE); root.addView(mouseDock);
         buildPortraitDock(root);
-        floatingTools = new FloatingTools(this,this::releaseToolKeys,this::toolOptions);
+        floatingTools = new FloatingTools(this,this::releaseToolKeys,this::toolOptions,physicalMouse::release);
         rebuildTools();
         root.addView(floatingTools, new FrameLayout.LayoutParams(-1, -1));
         layoutPlayer();
@@ -304,6 +317,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 nativeStarted = Native.start(platform, getIntent().getStringExtra("directory"), getIntent().getStringExtra("disk"), getIntent().getStringExtra("secondDisk"),
                         getIntent().getIntExtra("mode", 0), getIntent().getIntExtra("firstIndex", 0), getIntent().getIntExtra("secondIndex", 0), true);
                 if (!nativeStarted) throw new IllegalStateException("已有运行中的内核");
+                if(crtMode!=0) Native.crt(crtMode);
                 postUi(() -> {
                     if (closing) return;
                     playing=game;
@@ -423,9 +437,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     private void updateInputMode() {
         if (!nativeStarted || closing) return;
+        if(detectCdMouse && inputMode==INPUT_AUTO && inputPreset==null && !mouseEnabled &&
+           session.ready() && !session.appliedPause && Native.mouseActivity()){
+            detectCdMouse=false;
+            pendingInput=INPUT_MOUSE;
+            toast("光盘游戏已检测到鼠标 · 轻点左击，工具球可切回按键");
+        }
         mouseSuggested = inputMode == INPUT_AUTO && inputPreset == null && suggestedPreset == null && !mouseEnabled &&
                 (Native.mouseActivity() || getIntent().getBooleanExtra("mouseHint",false) || (playing!=null && playing.suggestMouse));
-        if(mouseSuggested && !offeredMouse && session.ready() && !session.appliedPause){
+        if(mouseSuggested && pendingInput<0 && !offeredMouse && session.ready() && !session.appliedPause){
             offeredMouse=true;
             SharedPreferences prefs=getSharedPreferences("player",MODE_PRIVATE);
             if(!prefs.getBoolean(inputPreference+".mouseOffer",false)){
@@ -444,6 +464,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (!android.text.TextUtils.equals(description, inputSwitch.getContentDescription())) inputSwitch.setContentDescription(description);
     }
     private void requestInputMode(int mode) {
+        detectCdMouse=false;
         inputMode = mode;
         int target = mode == INPUT_AUTO ? automaticInput : mode;
         getSharedPreferences("player", MODE_PRIVATE).edit().putInt(inputPreference, mode).apply();
@@ -482,15 +503,20 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             requestInputMode(INPUT_AUTO);
         }).setNegativeButton("返回", null).show();
     }
+    private int heldButtons(){return mouseButtons | gestureButtons | physicalMouse.buttons();}
+    private void sendMouse(int dx,int dy) {
+        if(mouseAllowed()) Native.mouse(dx,dy,heldButtons());
+    }
     private void clickMouse(int mask) {
-        Native.mouse(0, 0, mouseButtons | gestureButtons | mask); Native.mouse(0, 0, mouseButtons | gestureButtons);
+        Native.mouse(0, 0, heldButtons() | mask); sendMouse(0,0);
     }
     private boolean padTouch(View view, MotionEvent event) {
         if (closing || !nativeStarted || session.appliedPause || session.busy()) return true;
+        if(mouseEnabled && physicalMouse.pointer(event))return true;
         if(zoom.touch(event,this::cancelMouse))return true;
         int action = event.getActionMasked(), pointer = event.getActionIndex();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) touchPointers = event.getPointerCount();
-        float speed = mouseEnabled ? new float[]{0.6f, 1f, 1.6f}[mouseSpeed] : 1f;
+        float speed = mouseEnabled ? PhysicalMouse.sensitivity(mouseSpeed) : 1f;
         if (action == MotionEvent.ACTION_DOWN) {
             swipeKeys.reset();
             mousePad.down(event.getPointerId(0), event.getX(), event.getY(), event.getEventTime(),
@@ -516,6 +542,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return true;
     }
     private void cancelMouse() {
+        if(physicalMouse!=null) physicalMouse.release();
         handler.removeCallbacks(holdMouse);
         handler.removeCallbacks(holdSwipe);
         if (mousePad != null) mousePad.cancel();
@@ -545,7 +572,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 mouseSpeed = speed; getSharedPreferences("player", MODE_PRIVATE).edit().putInt("mouseSpeed", speed).apply(); picker.dismiss();
             }).setNegativeButton("返回", null).show();
             else if (choice == 6) inputPresets();
-            else dialog().setTitle("触屏操作").setMessage("自动配置优先使用已套用的操作预设，其次沿用上次操作方式，首次使用滑动按键。检测到完整鼠标通信时，快捷按钮提供试用鼠标建议，点击后按游戏记住选择。标题匹配的预设可在操作预设中确认套用。\n\n滑动按键\n滑动立即输入一次方向，保持触摸 420 毫秒后持续按住该方向，松手立即释放。向另一方向滑动可转向。单指轻触发送所选确认键，双指轻触发送另一确认键。\n\n虚拟鼠标\n滑动移动光标，轻触左击，双指右击，长按拖动。左右键按钮可按住配合滑动。\n\n点击运行界面的按键／鼠标按钮可切换，长按打开操作设置。切换在当前触摸结束后生效。")
+            else dialog().setTitle("操作说明").setMessage("自动配置优先使用已套用的操作预设，其次沿用上次操作方式。光盘游戏首次检测到完整鼠标通信时自动启用触控板，其他游戏会提示试用鼠标。\n\n滑动按键\n滑动立即输入一次方向，保持触摸 420 毫秒后持续按住该方向，松手立即释放。向另一方向滑动可转向。单指轻触发送所选确认键，双指轻触发送另一确认键。\n\n虚拟鼠标\n滑动移动光标，轻触左击，双指右击，长按拖动。左右键按钮可按住配合滑动。\n\n外接鼠标\n切到鼠标模式，点击画面捕获。首次点击只捕获，之后可用左右键和拖动。按中键、返回或 Ctrl+H 释放。\n\n点击运行界面的按键／鼠标按钮可切换，长按打开操作设置。切换在当前触摸结束后生效。")
                     .setPositiveButton("知道了", null).show();
         }).setNegativeButton("返回游戏", null).show();
     }
@@ -676,7 +703,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
         items.put("变速 · "+speedLabel(),this::speed);
         items.put("截图 / 相册 / 画面",()->dialog().setTitle("游戏画面")
-                .setItems(new String[]{"保存截图","查看相册","还原双指缩放","屏幕方向","画面比例","将当前画面设为封面"},(d,i)->{
+                .setItems(new String[]{"保存截图","查看相册","还原双指缩放","屏幕方向","画面比例","将当前画面设为封面","CRT 滤镜 · "+CrtPicker.label(crtMode)},(d,i)->{
                     switch(i){
                         case 0:screenshot();break;
                         case 1:GameAlbum.open(this,gameDir(),this::dialog);break;
@@ -684,6 +711,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         case 3:orientationSettings();break;
                         case 4:aspectSettings();break;
                         case 5:captureCover();break;
+                        case 6:CrtPicker.show(this,dialog(),crtMode,mode->{
+                            if(mode==crtMode)return;
+                            crtMode=mode;
+                            Native.crt(mode);
+                            getSharedPreferences("player",MODE_PRIVATE).edit().putInt(inputPreference+".crt",mode).apply();
+                        });break;
                     }
                 }).show());
         items.put("操作方式 / 鼠标",this::inputSettings);
@@ -691,7 +724,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             if (memoryEditor==null) memoryEditor=new MemoryEditorUi(this,this::dialog,stateIo,gameDir(),()->session.revision++);
             memoryEditor.open();
         });
-        items.put(platform==98?"DOS 文件访问与启动诊断":"机器信息",this::showAccess);
+        items.put("Debug · 运行调试",()->new PlayerDebug(this,platform,playing,session,stateIo,this::applyPause).open());
         items.put("更多设置",this::moreSettings);
         items.put("退出游戏",this::confirmExit);
         String[] labels=items.keySet().toArray(new String[0]);
@@ -734,19 +767,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             try {GameAlbum.save(gameDir());postUi(()->toast("截图已保存到本游戏相册"));}
             catch(Exception e){postUi(()->toast("截图失败 · "+e.getMessage()));}
         });
-    }
-    private void showAccess(){
-        String events=new String(Native.dosAccess(),DosLibrary.OEM);
-        String details=Native.machineInfo()+"\n"+Native.audioInfo();
-        if(platform==98){
-            details+="\n\n实模式 INT 21h · 最近 96 条路径操作\nDOS 2 文件不存在，3 路径不存在，5 拒绝访问。探测失败不一定是故障。\n"+
-                    (events.isEmpty()?"暂无文件调用，直接读扇区的游戏可能不经过 DOS。":events);
-            if(playing!=null)details+="\n"+playing.diagnostic;
-        }
-        TextView text=new TextView(this);
-        text.setTextIsSelectable(true);text.setText(details);text.setPadding(32,16,32,16);
-        ScrollView view=new ScrollView(this);view.addView(text);
-        dialog().setTitle("运行诊断 · 仅本机").setView(view).setPositiveButton("关闭",null).show();
     }
     private void history(boolean rewind){
         if(session.busy() || closing)return;
@@ -1050,6 +1070,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused); if (focused) immersive();
+        else if(physicalMouse!=null) cancelMouse();
     }
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
@@ -1100,7 +1121,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             labels.add((i==0?"A":"B")+" 换回 · "+previous.label(lastIndex[i]));
             actions.add(()->previousDisk(drive));
         }
-        AlertDialog.Builder picker = dialog().setTitle("更换 / 取出磁盘").setItems(labels.toArray(new String[0]), (choose, i) -> actions.get(i).run()).setNegativeButton("返回游戏", null);
+        CdRom cd=playing==null?null:playing.disc(getIntent().getStringExtra("cd"));
+        String title="更换 / 取出磁盘"+(cd==null?"":"\nCD-ROM · "+cd.label()+" · 只读");
+        AlertDialog.Builder picker = dialog().setTitle(title).setItems(labels.toArray(new String[0]), (choose, i) -> actions.get(i).run()).setNegativeButton("返回游戏", null);
         if (platform == 98) picker.setNeutralButton("新建存档盘", (dialog, which) -> createSaveDisk());
         picker.show();
     }
@@ -1238,6 +1261,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
     }
     @Override public void onBackPressed() {
+        if(physicalMouse!=null && physicalMouse.release())return;
         if (floatingTools.isExpanded()) floatingTools.collapse();
         else confirmExit();
     }
@@ -1326,6 +1350,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if(physicalMouse!=null && physicalMouse.key(event))return true;
         int code = keyCode(event);
         if (code >= 0 && nativeStarted && !closing && !session.appliedPause && !session.busy()) {
             if (event.getAction() == KeyEvent.ACTION_UP) Native.key(code, false);

@@ -121,6 +121,44 @@ struct HdiDisk {
         }
         return !used.empty();
     }
+    // NFD R0 stores 163 x 26 sector descriptors. Only expose an unambiguous
+    // FAT layout to the read-only scanner. NP2kai still mounts the original.
+    bool openNfd(uint64_t length) {
+        constexpr unsigned tracks=163, slots=26, header=288+tracks*slots*16+16;
+        if (!readOnly || length<header) return false;
+        std::array<uint8_t,15> id{};
+        if (fseeko(file,0,SEEK_SET) || fread(id.data(),1,id.size(),file)!=id.size() ||
+            memcmp(id.data(),"T98FDDIMAGE.R0",id.size())) return false;
+        std::vector<uint8_t> table(header);
+        require(!fseeko(file,0,SEEK_SET) && fread(table.data(),1,header,file)==header,"NFD header is truncated");
+        uint64_t offset=dword(table.data()+272);
+        const unsigned heads=table[277];
+        require(offset>=header && offset<=length && (heads==1 || heads==2),"Invalid NFD geometry");
+        unsigned size=0, perTrack=0;
+        for (unsigned t=0;t<tracks;t++) {
+            std::array<uint64_t,slots> row{};
+            unsigned used=0;
+            for(unsigned j=0;j<slots;j++) {
+                const uint8_t* s=table.data()+288+(t*slots+j)*16;
+                if(s[0]==0xff) continue;
+                require(s[0]==t/heads && s[1]==t%heads && s[2] && s[2]<=slots &&
+                        s[3]>=2 && s[3]<=5 && !s[5] && !s[6],"NFD has irregular sectors");
+                if(!size) size=128u<<s[3];
+                require(size==(128u<<s[3]) && !row[s[2]-1] && offset+size<=length,"Invalid NFD sector data");
+                row[s[2]-1]=offset;
+                offset+=size;
+                ++used;
+            }
+            if(!used) continue;
+            if(!perTrack) perTrack=used;
+            require(used==perTrack && sectorOffsets.size()==t*perTrack &&
+                    std::find(row.begin(),row.begin()+used,0)==row.begin()+used,"NFD has missing sectors");
+            sectorOffsets.insert(sectorOffsets.end(),row.begin(),row.begin()+used);
+        }
+        require(size && offset==length && sectorOffsets.size()%(heads*perTrack)==0,"Invalid NFD capacity");
+        sectorSize=size; bytes=uint64_t(size)*sectorOffsets.size(); floppy=true; format="nfd";
+        return true;
+    }
     bool openD88(uint64_t length) {
         if (length < 0x2b0) return false;
         std::array<uint8_t,0x2b0> header{};
@@ -183,7 +221,7 @@ struct HdiDisk {
         try {
             fseeko(file, 0, SEEK_END);
             uint64_t length = uint64_t(ftello(file));
-            if (allowFloppy && openD88(length)) {
+            if (allowFloppy && (openNfd(length) || openD88(length))) {
                 std::vector<uint8_t> boot(sectorSize);
                 require(transfer(0, 1, boot.data(), false), "Cannot read floppy boot sector");
                 signature = {boot[510], boot[511]};

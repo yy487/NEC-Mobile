@@ -58,7 +58,7 @@ final class StateSlots {
         Snapshot snapshot=new Snapshot();
         snapshot.mode=Integer.parseInt(fields[0]); snapshot.configuration=fields[1];
         snapshot.media=new LaunchMedia(media(game,fields[2],Integer.parseInt(fields[3])),
-                media(game,fields[4],Integer.parseInt(fields[5])),media(game,fields[6],0),fields[7]);
+                media(game,fields[4],Integer.parseInt(fields[5])),media(game,fields[6],0),fields[7],CdRom.configured(fields[1]));
         snapshot.media.validate(game,platform,true);
         return snapshot;
     }
@@ -96,6 +96,8 @@ final class StateSlots {
             Set<File> files=new HashSet<>();
             for (LaunchMedia.Ref ref:new LaunchMedia.Ref[]{media.floppyA, media.floppyB, media.hardDisk})
                 if (ref!=null) files.add(game.disk(ref.file).file.getCanonicalFile());
+            if(!media.cd.isEmpty())for(String member:game.disc(media.cd).members())
+                files.add(new File(root.getParentFile(),"cd/"+member).getCanonicalFile());
             String label=title(slot);
             for (File file:files) labels.computeIfPresent(file,(k,v)->v+" · "+label);
     }

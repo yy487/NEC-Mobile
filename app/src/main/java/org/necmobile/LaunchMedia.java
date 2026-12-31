@@ -9,12 +9,16 @@ final class LaunchMedia {
         Ref(String file, int index) { this.file = file; this.index = index; }
     }
     final Ref floppyA, floppyB, hardDisk;
-    final String bootDevice;
+    final String bootDevice,cd;
     LaunchMedia(Ref floppyA, Ref floppyB, Ref hardDisk) {
         this(floppyA, floppyB, hardDisk, "auto");
     }
     LaunchMedia(Ref floppyA, Ref floppyB, Ref hardDisk, String bootDevice) {
+        this(floppyA,floppyB,hardDisk,bootDevice,"");
+    }
+    LaunchMedia(Ref floppyA, Ref floppyB, Ref hardDisk, String bootDevice,String cd) {
         this.floppyA = floppyA; this.floppyB = floppyB; this.hardDisk = hardDisk;
+        this.cd=cd;
         this.bootDevice = "auto".equals(bootDevice) ? (hardDisk != null ? "hdd" : "floppy") : bootDevice;
     }
     static LaunchMedia defaults(GameLibrary.Game game) {
@@ -23,7 +27,7 @@ final class LaunchMedia {
         Library.Disk disk = game.disk(game.first);
         boolean firstHard = disk != null && GameLibrary.hardDisk(disk);
         Ref hard = game.hardDisk.isEmpty() ? (firstHard ? first : null) : new Ref(game.hardDisk, 0);
-        return new LaunchMedia(firstHard ? null : first, second, hard, game.bootDevice);
+        return new LaunchMedia(firstHard ? null : first, second, hard, game.bootDevice,game.cd);
     }
     private static Library.Disk resolve(GameLibrary.Game game, Ref ref, String slot, boolean hard) throws IOException {
         if (ref == null) return null;
@@ -40,6 +44,7 @@ final class LaunchMedia {
         resolve(game, floppyA, "软驱 A", false);
         resolve(game, floppyB, "软驱 B", false);
         resolve(game, hardDisk, "硬盘槽", true);
+        if(!cd.isEmpty() && (platform!=98 || game.disc(cd)==null))throw new IOException("请选择有效的 PC-98 光盘");
         if (hardDisk != null) {
             if (platform != 98) throw new IOException("PC-88 使用软盘启动");
         } else if (floppyA == null && !allowEmpty) throw new IOException("请为软驱 A 选择启动盘");
@@ -57,5 +62,6 @@ final class LaunchMedia {
         game.secondIndex = floppyB == null ? 0 : floppyB.index;
         game.hardDisk = hardDisk == null ? "" : hardDisk.file;
         game.bootDevice = bootDevice;
+        game.cd=cd;
     }
 }
