@@ -1,4 +1,8 @@
-# NEC Mobile
+# NEC Mobile · Windows 1.0
+
+本分支包含 Windows x64 桌面端。请查看 [Windows 使用说明](windows/使用说明.md) 和 [1.0 版功能与构建说明](windows/README.md)。桌面端版本独立管理，以下文档和下载链接对应原有 Android 基线。
+
+## Android
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 

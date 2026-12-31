@@ -19,10 +19,21 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#ifdef _WIN32
+#include <direct.h>
+#else
 #include <unistd.h>
+#endif
 
 NecHost m88host{};
+#ifdef _MSC_VER
+// MSVC resolves the block-scope externs in mouse.cpp and sio.cpp globally.
+unsigned AndroidMouseReads = 0;
+namespace PC8801 { using ::AndroidMouseReads; }
+void AndroidMidiByte(uint8_t byte) { if (m88host.midi) m88host.midi(byte); }
+#else
 namespace PC8801 { unsigned AndroidMouseReads = 0; }
+#endif
 
 class AndroidDraw final : public Draw {
     std::vector<uint8_t> indexed;
@@ -353,8 +364,21 @@ static size_t memory(NecMemoryRegion* regions, size_t capacity) {
     }
     return count;
 }
-extern "C" const NecCore* nec_core_v1() {
+static const char* debugSnapshot() {
+    static char text[320];
+    if (!machine) return "";
+    size_t used=0;
+    for (auto* cpu : {machine->GetCPU1(), machine->GetCPU2()}) {
+        const auto& r=cpu->GetReg().r.w;
+        used+=std::snprintf(text+used,sizeof(text)-used,
+            "%sZ80  PC %04X  SP %04X  AF %04X  BC %04X\nDE %04X  HL %04X  IX %04X  IY %04X",
+            used ? "\nDisk " : "Main ",cpu->GetPC() & 65535u,r.sp & 65535u,r.af & 65535u,
+            r.bc & 65535u,r.de & 65535u,r.hl & 65535u,r.ix & 65535u,r.iy & 65535u);
+    }
+    return text;
+}
+extern "C" const NecCore* nec_core_v2() {
     static const NecCore api{NEC_CORE_ABI,sizeof(NecCore),88,NEC_EMBEDDED_DISKS,
-        "M88 C++ / PC-8801", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, nullptr, mouseReads, memory};
+        "M88 C++ / PC-8801", openCore, frame, key, mouse, mount, flush, reset, closeCore, fps, enableMouse, saveState, checkState, loadState, nullptr, mouseReads, memory, debugSnapshot};
     return &api;
 }

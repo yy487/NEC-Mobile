@@ -1339,6 +1339,9 @@ IRET(void)
 	} else {
 		/* Protected mode */
 		IRET_pm();
+#if defined(__LIBRETRO__)
+        if (CPU_STAT_VM86) necmobile_dos_return(CPU_CS,CPU_EIP,CPU_SS,CPU_SP,CPU_EFLAG,CPU_AX);
+#endif
 	}
 	IRQCHECKTERM();
 }
@@ -1400,7 +1403,7 @@ INT_Ib(void)
 	if (!CPU_STAT_PM || !CPU_STAT_VM86 || (CPU_STAT_IOPL == CPU_IOPL3)) {
 		GET_MODRM_PCBYTE(vect);
 #if defined(__LIBRETRO__)
-		if(vect==0x21 && !CPU_STAT_PM)
+		if(vect==0x21 && (!CPU_STAT_PM || CPU_STAT_VM86))
 			necmobile_dos_enter(CPU_AH,CPU_DS,CPU_AH==0x6c ? CPU_SI : CPU_DX,CPU_CS,CPU_EIP,CPU_SS,CPU_SP);
 #endif
 #if defined(ENABLE_TRAP)

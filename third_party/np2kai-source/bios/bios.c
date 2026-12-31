@@ -78,6 +78,10 @@ static void trace_fmt_ex(const char *fmt, ...)
 
 #define	BIOS_SIMULATE
 
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+#include "../../../native/pc98/cd_bios.h"
+#endif
+
 static const char neccheck[] = "Copyright (C) 1983 by NEC Corporation";
 
 typedef struct {
@@ -513,6 +517,12 @@ void bios_initialize(void) {
 	CopyMemory(mem + 0xfd800 + 0x1980, fdfmt144, sizeof(fdfmt144));
 
 	SETBIOSMEM16(0xfffe8, 0xcb90);
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+    if (necmobile_cd_enabled()) {
+        mem[0xffe2e]=BIOS_HOOKINST;
+        mem[0xffe2f]=0xcf;  /* IRET after driver PUSHF + CALL FAR */
+    }
+#endif
 	SETBIOSMEM16(0xfffec, 0xcb90);
 	mem[0xffff0] = 0xea;
 	STOREINTELDWORD(mem + 0xffff1, 0xfd800000);
@@ -963,6 +973,11 @@ UINT MEMCALL biosfunc(UINT32 adrs) {
 #endif
 
 	switch(adrs) {
+#if defined(__LIBRETRO__) && defined(SUPPORT_IDEIO)
+        case 0xffe2e:
+            if (necmobile_cd_enabled()) { nec_cd_bios(); return 1; }
+            return 0;
+#endif
 		case BIOS_BASE + BIOSOFST_ITF:		// リセット
 			bios_itfcall();
 			return(1);

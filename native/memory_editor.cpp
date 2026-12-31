@@ -1,7 +1,24 @@
 #include "memory_editor.h"
 #include <atomic>
+#if defined(_MSC_VER)
+#include <bit>
+#endif
 
 namespace {
+unsigned bitCount(uint64_t bits) {
+#ifdef _MSC_VER
+    return unsigned(std::popcount(bits));
+#else
+    return unsigned(__builtin_popcountll(bits));
+#endif
+}
+unsigned firstSetBit(uint64_t bits) {
+#ifdef _MSC_VER
+    return unsigned(std::countr_zero(bits));
+#else
+    return unsigned(__builtin_ctzll(bits));
+#endif
+}
 std::atomic<bool> searchCancelled{false};
 struct SearchCancelled {};
 void checkSearch() { if (searchCancelled.load(std::memory_order_relaxed)) throw SearchCancelled{}; }
@@ -139,7 +156,7 @@ void MemoryEditor::search(const std::vector<NecMemoryRegion>& regions, const std
     std::vector<Scan> fresh;
     uint64_t workBytes = 0;
     if (first) {
-        unsigned formats = unsigned(__builtin_popcount(unsigned(mask)));
+        unsigned formats = bitCount(unsigned(mask));
         for (const auto& r : regions) if (selected == -1 || r.id == uint32_t(selected)) {
             if (!r.data || !r.size || r.size > 128 * 1024 * 1024) throw std::runtime_error("所选内存区域无效或过大");
             workBytes += r.size + ((r.size + 63) / 64) * sizeof(uint64_t) * formats;
@@ -173,7 +190,7 @@ void MemoryEditor::search(const std::vector<NecMemoryRegion>& regions, const std
                 if ((word & 63) == 0) checkSearch();
                 uint64_t pending = bits[word], kept = 0;
                 while (pending) {
-                    unsigned bit = unsigned(__builtin_ctzll(pending)); pending &= pending - 1;
+                    unsigned bit = firstSetBit(pending); pending &= pending - 1;
                     size_t offset = word * 64 + bit;
                     int64_t value, previous;
                     if (decode(now + offset, t, value) && decode(scan.previous.data() + offset, t, previous) &&
@@ -204,10 +221,10 @@ std::string MemoryEditor::view(const std::vector<NecMemoryRegion>& regions, size
     uint64_t skip = page * 50; size_t emitted = 0;
     for (const auto& scan : scans_) for (int t = 0; t < 11; ++t) for (size_t word = 0; word < scan.bits[t].size() && emitted < 50; ++word) {
         uint64_t bits = scan.bits[t][word];
-        unsigned population = unsigned(__builtin_popcountll(bits));
+        unsigned population = bitCount(bits);
         if (skip >= population) { skip -= population; continue; }
         while (bits && emitted < 50) {
-            unsigned bit = unsigned(__builtin_ctzll(bits)); bits &= bits - 1;
+            unsigned bit = firstSetBit(bits); bits &= bits - 1;
             if (skip) { --skip; continue; }
             Ref ref{scan.region, scan.previous.size(), word * 64 + bit, t};
             int64_t value; bool valid = decode(locate(regions, ref), t, value);

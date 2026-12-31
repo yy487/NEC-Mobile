@@ -1,13 +1,19 @@
 #pragma once
 #include "libretro.h"
 #include "../media.h"
+#ifdef _WIN32
+#include "pc98_win32.h"
+#else
 #include <dirent.h>
+#endif
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
 
 struct retro_vfs_file_handle { Media* file; std::string path; };
+#ifndef _WIN32
 struct retro_vfs_dir_handle { DIR* dir; bool hidden; dirent* entry; };
+#endif
 
 static bool provideVfs(retro_vfs_interface_info* request) {
     if(!request || request->required_interface_version>3) return false;
@@ -29,8 +35,36 @@ static bool provideVfs(retro_vfs_interface_info* request) {
         [](File* f,void* data,uint64_t n){return mediaRead(f->file,data,n);},
         [](File* f,const void* data,uint64_t n){return mediaWrite(f->file,data,n);},
         [](File* f){return mediaSync(f->file);},
+#ifdef _WIN32
+        vfswin::removeFile, vfswin::renameFile,
+#else
         ::remove, ::rename,
+#endif
         [](File* f,int64_t n)->int64_t {return mediaResize(f->file,n);},
+#ifdef _WIN32
+        [](const char* path,int32_t* size)->int {
+            std::error_code ec;
+            auto info=std::filesystem::status(std::filesystem::u8path(path),ec);
+            if(ec || !std::filesystem::exists(info)) return 0;
+            if(size) *size=0;
+            if(std::filesystem::is_directory(info)) return RETRO_VFS_STAT_IS_VALID | RETRO_VFS_STAT_IS_DIRECTORY;
+            if(size) {
+                auto file=mediaOpen(path,O_RDONLY);
+                if(!file) return 0;
+                *size=int32_t(std::min<int64_t>(mediaSize(file),INT32_MAX));
+                mediaClose(file);
+            }
+            return RETRO_VFS_STAT_IS_VALID;
+        },
+        [](const char* path){
+            if(!vfswin::managed(path)) return -1;
+            return _wmkdir(std::filesystem::u8path(path).c_str())==0 ? 0 : errno==EEXIST ? -2 : -1;
+        },
+        openDir, nextDir,
+        [](Dir* d){return d->name.c_str();},
+        [](Dir* d){return d->directory;},
+        [](Dir* d){delete d;return 0;}
+#else
         [](const char* path,int32_t* size)->int {
             struct stat st{};
             if(stat(path,&st)) return 0;
@@ -61,6 +95,7 @@ static bool provideVfs(retro_vfs_interface_info* request) {
             return d->entry && !fstatat(dirfd(d->dir),d->entry->d_name,&st,0) && S_ISDIR(st.st_mode);
         },
         [](Dir* d){int r=closedir(d->dir);delete d;return r;}
+#endif
     };
     request->iface=&api;
     return true;

@@ -178,7 +178,7 @@ void run(int platform, std::string directory, std::string disk, std::string seco
         if(platform!=88 && platform!=98)throw std::runtime_error("Unsupported machine");
         library = dlopen(platform == 88 ? "libpc88.so" : "libpc98.so", RTLD_NOW | RTLD_LOCAL);
         if (!library) throw std::runtime_error(dlerror());
-        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v1"));
+        auto entry = reinterpret_cast<const NecCore* (*)()>(dlsym(library, "nec_core_v2"));
         if (!entry) throw std::runtime_error("Native core entry is missing");
         const NecCore* api=entry();
         if(!api || api->version!=NEC_CORE_ABI || api->size!=sizeof(NecCore) || api->platform!=uint32_t(platform) ||

@@ -15,9 +15,11 @@
 #include <algorithm>
 #include "types.h"
 using namespace std;
+#ifndef _WIN32
 inline int localtime_s(tm* result, const time_t* value) {
     return localtime_r(value, result) ? 0 : errno;
 }
+#endif
 inline int MulDiv(int a, int b, int c) {
     if (!c) return -1;
     int64_t numerator = int64_t(a) * b, denominator = c;

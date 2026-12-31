@@ -1,0 +1,10 @@
+LIBRARY nec_media
+EXPORTS
+    mediaOpen
+    mediaClose
+    mediaSeek
+    mediaSize
+    mediaRead
+    mediaWrite
+    mediaResize
+    mediaSync

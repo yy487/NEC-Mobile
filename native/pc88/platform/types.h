@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
+#ifndef _WIN32
 #include <strings.h>
+#endif
 
 using uchar = unsigned char;
 using ushort = unsigned short;
@@ -37,11 +39,13 @@ struct POINT { int32_t x, y; };
 #define __stdcall
 #define interface struct
 #define MAX_PATH 4096
+#ifndef _WIN32
 #define _stricmp strcasecmp
 #define _strnicmp strncasecmp
 #define stricmp strcasecmp
 #define strnicmp strncasecmp
 #define _strdup strdup
+#endif
 
 struct GUID { uint32 a; uint16 b, c; uint8 d[8]; };
 using REFIID = const GUID&;

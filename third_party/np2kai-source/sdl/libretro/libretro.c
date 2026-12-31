@@ -1961,6 +1961,7 @@ RETRO_API bool necmobile_set_floppy(unsigned drive, const char* path)
 #include <sound/soundrom.h>
 #include <diskimage/fddfile.h>
 #include <fdd/sxsi.h>
+#include "../../../../native/pc98/np2_bridge.h"
 RETRO_API bool necmobile_hard_disk_mounted(const char* path)
 {
    unsigned i;
@@ -2031,6 +2032,7 @@ RETRO_API bool necmobile_load_state(const char* path)
    extern void necmobile_clear_mouse_observation(void);
    if (!necmobile_check_state(path)) return false;
    result = statsave_load_d(path);
+   dos_depth=0;
    necmobile_clear_mouse_observation();
    return result >= 0 && !(result & (STATFLAG_VERSION | STATFLAG_VERCHG));
 }

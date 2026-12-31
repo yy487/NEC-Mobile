@@ -11,10 +11,22 @@
 #include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
-#include <unistd.h>
 #include <vector>
+#ifdef _WIN32
+#include "media_win32.h"
+#else
+#include <unistd.h>
+#endif
 
 namespace {
+#ifndef _WIN32
+using MediaStat = struct stat;
+int openDisk(const char* path,int flags) { return open(path,flags|O_CLOEXEC,0600); }
+bool diskStat(int fd,MediaStat& st) { return !fstat(fd,&st) && S_ISREG(st.st_mode); }
+bool sameTime(timespec a,timespec b) { return a.tv_sec==b.tv_sec && a.tv_nsec==b.tv_nsec; }
+#else
+using namespace winmedia;
+#endif
 // NECZ v1, little endian. Immutable frames, then one uint32 length per
 // block, then committed 4 KiB replacement pages. Offsets are always 64 bit.
 constexpr uint64_t magic = 0x013838395a43454eULL;
@@ -60,9 +72,9 @@ struct Image {
     std::map<uint32_t,Patch> pages;
     uint64_t original, visible, length;
     int64_t end;
-    dev_t dev;
-    ino_t ino;
-    timespec modified;
+    decltype(MediaStat::st_dev) dev;
+    decltype(MediaStat::st_ino) ino;
+    decltype(MediaStat::st_mtim) modified;
     std::mutex lock;
 
     void apply(Change c, int64_t at) {
@@ -82,7 +94,7 @@ struct Image {
         length=c.length;
     }
 
-    Image(int fd,const struct stat& st):dev(st.st_dev),ino(st.st_ino),modified(st.st_mtim) {
+    Image(int fd,const MediaStat& st):dev(st.st_dev),ino(st.st_ino),modified(st.st_mtim) {
         Header h;
         transfer(fd,0,&h,sizeof h);
         check(h.tag==magic && h.length>0 && h.length<=mediaLimit && h.table>=sizeof h && h.table<=uint64_t(st.st_size));
@@ -159,7 +171,11 @@ struct Image {
 
 // NP2 reopens a floppy on each track change. Keep the four most recent
 // indices warm (at most 8 MiB of decompressed blocks), sharing open cursors.
-std::shared_ptr<Image> imageFor(int fd,const struct stat& st) {
+std::shared_ptr<Image> imageFor(int fd,const MediaStat& st) {
+#ifdef _WIN32
+    // Some remote volumes do not provide a stable file ID.
+    if(!st.st_ino) return std::make_shared<Image>(fd,st);
+#endif
     static std::mutex guard;
     static std::list<std::shared_ptr<Image>> recent;
     std::lock_guard<std::mutex> hold(guard);
@@ -167,8 +183,7 @@ std::shared_ptr<Image> imageFor(int fd,const struct stat& st) {
         auto& img=**it;
         if(img.dev!=st.st_dev || img.ino!=st.st_ino) continue;
         std::lock_guard<std::mutex> locked(img.lock);
-        if(it->use_count()>1 || (img.end==st.st_size && img.modified.tv_sec==st.st_mtim.tv_sec &&
-                img.modified.tv_nsec==st.st_mtim.tv_nsec)) {
+        if(it->use_count()>1 || (img.end==st.st_size && sameTime(img.modified,st.st_mtim))) {
             recent.splice(recent.begin(),recent,it);
             return recent.front();
         }
@@ -233,12 +248,13 @@ struct Media {
     int64_t pos;
     std::shared_ptr<Image> image;
 };
+bool mediaIsPacked(const Media* file) { return file && bool(file->image); }
 Media* mediaOpen(const char* path,int flags) {
-    int fd=open(path,flags|O_CLOEXEC,0600);
+    int fd=openDisk(path,flags);
     if(fd<0) return nullptr;
     try {
-        struct stat st{};
-        check(!fstat(fd,&st) && S_ISREG(st.st_mode));
+        MediaStat st{};
+        check(diskStat(fd,st));
         auto f=std::make_unique<Media>(Media{fd,(flags&O_ACCMODE)!=O_RDONLY,0,{}});
         if(st.st_size>=8 && (flags&O_ACCMODE)!=O_WRONLY) {
             uint64_t sig;
@@ -254,9 +270,9 @@ Media* mediaOpen(const char* path,int flags) {
 }
 int mediaClose(Media* f) {
     if(f->image && f->writable) {
-        struct stat st{};
+        MediaStat st{};
         std::lock_guard<std::mutex> hold(f->image->lock);
-        if(!fstat(f->fd,&st)) f->image->modified=st.st_mtim;
+        if(diskStat(f->fd,st)) f->image->modified=st.st_mtim;
     }
     int result=close(f->fd);
     delete f;
@@ -268,8 +284,8 @@ int64_t mediaSize(Media* f) {
         std::lock_guard<std::mutex> hold(f->image->lock);
         return f->image->length;
     }
-    struct stat st{};
-    return fstat(f->fd,&st) ? -1 : st.st_size;
+    MediaStat st{};
+    return diskStat(f->fd,st) ? st.st_size : -1;
 }
 int64_t mediaSeek(Media* f,int64_t offset,int origin) {
     auto from=origin==SEEK_SET ? 0 : origin==SEEK_CUR ? f->pos : origin==SEEK_END ? mediaSize(f) : -1;
@@ -278,7 +294,7 @@ int64_t mediaSeek(Media* f,int64_t offset,int origin) {
 }
 int64_t mediaRead(Media* f,void* data,size_t bytes) try {
     if(!f->image) {
-        ssize_t n;
+        int64_t n;
         do n=pread(f->fd,data,bytes,f->pos); while(n<0 && errno==EINTR);
         if(n>0) f->pos+=n;
         return n;

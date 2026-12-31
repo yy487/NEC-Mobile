@@ -4,7 +4,9 @@
 #include "../core_api.h"
 #include "../media.h"
 #include <fcntl.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 #include <cerrno>
 #include <set>
 #include <cctype>

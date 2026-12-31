@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #include <jni.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <cstdint>
@@ -16,7 +18,11 @@
 #include <cstdlib>
 #include <sys/stat.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#include "dos_stream.h"
+#else
 #include <unistd.h>
+#endif
 extern "C" {
 #include "ff.h"
 #include "diskio.h"
@@ -29,6 +35,7 @@ void require(bool condition, const char* message) { if (!condition) throw std::r
 void fatResult(FRESULT result, const char* operation) {
     if (result != FR_OK) throw std::runtime_error(std::string(operation) + " (FAT " + std::to_string(result) + ")");
 }
+#ifndef _WIN32
 std::string jtext(JNIEnv* env, jstring value) {
     if (!value) return {};
     const char* text = env->GetStringUTFChars(value, nullptr);
@@ -42,8 +49,13 @@ std::string jbytes(JNIEnv* env, jbyteArray value) {
     env->GetByteArrayRegion(value, 0, jsize(result.size()), reinterpret_cast<jbyte*>(result.data()));
     return result;
 }
+using VolumeFile = FILE;
+VolumeFile* openVolume(const std::string& path,bool write) {
+    return write ? fopen(path.c_str(), "r+b") : mediaStream(path.c_str());
+}
+#endif
 struct HdiDisk {
-    FILE* file = nullptr;
+    VolumeFile* file = nullptr;
     uint64_t volume = 0, bytes = 0;
     unsigned sectorSize = 512;
     std::array<uint8_t,2> signature{};
@@ -76,12 +88,12 @@ struct HdiDisk {
     std::string partitionTypes;
     bool transfer(uint64_t sector, unsigned count, uint8_t* data, bool write) {
         if (sectorOffsets.empty()) {
-            if (fseeko(file, off_t(volume + sector * sectorSize), SEEK_SET)) return false;
+            if (fseeko(file, int64_t(volume + sector * sectorSize), SEEK_SET)) return false;
             return (write ? fwrite(data, sectorSize, count, file) : fread(data, sectorSize, count, file)) == count;
         }
         for (unsigned i = 0; i < count; ++i) {
             uint64_t offset = sectorOffsets.at(size_t(sector + i));
-            if (fseeko(file, off_t(offset), SEEK_SET)) return false;
+            if (fseeko(file, int64_t(offset), SEEK_SET)) return false;
             size_t size = write ? fwrite(data + size_t(i) * sectorSize, 1, sectorSize, file) : fread(data + size_t(i) * sectorSize, 1, sectorSize, file);
             if (size != sectorSize) return false;
         }
@@ -101,7 +113,7 @@ struct HdiDisk {
         }else return false;
         std::vector<uint8_t> data(perTrack*sectorBytes);
         for(unsigned i=0;i<perTrack;i++){
-            if(fseeko(file,off_t(sectorOffsets.at(track*perTrack+i)),SEEK_SET) ||
+            if(fseeko(file,int64_t(sectorOffsets.at(track*perTrack+i)),SEEK_SET) ||
                fread(data.data()+i*sectorBytes,1,sectorBytes,file)!=sectorBytes)return false;
         }
         const uint8_t* fat=data.data()+data.size()-768;
@@ -121,6 +133,44 @@ struct HdiDisk {
         }
         return !used.empty();
     }
+    // NFD R0 stores 163 x 26 sector descriptors. Only expose an unambiguous
+    // FAT layout to the read-only scanner. NP2kai still mounts the original.
+    bool openNfd(uint64_t length) {
+        constexpr unsigned tracks=163, slots=26, header=288+tracks*slots*16+16;
+        if (!readOnly || length<header) return false;
+        std::array<uint8_t,15> id{};
+        if (fseeko(file,0,SEEK_SET) || fread(id.data(),1,id.size(),file)!=id.size() ||
+            memcmp(id.data(),"T98FDDIMAGE.R0",id.size())) return false;
+        std::vector<uint8_t> table(header);
+        require(!fseeko(file,0,SEEK_SET) && fread(table.data(),1,header,file)==header,"NFD header is truncated");
+        uint64_t offset=dword(table.data()+272);
+        const unsigned heads=table[277];
+        require(offset>=header && offset<=length && (heads==1 || heads==2),"Invalid NFD geometry");
+        unsigned size=0, perTrack=0;
+        for (unsigned t=0;t<tracks;t++) {
+            std::array<uint64_t,slots> row{};
+            unsigned used=0;
+            for(unsigned j=0;j<slots;j++) {
+                const uint8_t* s=table.data()+288+(t*slots+j)*16;
+                if(s[0]==0xff) continue;
+                require(s[0]==t/heads && s[1]==t%heads && s[2] && s[2]<=slots &&
+                        s[3]>=2 && s[3]<=5 && !s[5] && !s[6],"NFD has irregular sectors");
+                if(!size) size=128u<<s[3];
+                require(size==(128u<<s[3]) && !row[s[2]-1] && offset+size<=length,"Invalid NFD sector data");
+                row[s[2]-1]=offset;
+                offset+=size;
+                ++used;
+            }
+            if(!used) continue;
+            if(!perTrack) perTrack=used;
+            require(used==perTrack && sectorOffsets.size()==t*perTrack &&
+                    std::find(row.begin(),row.begin()+used,0)==row.begin()+used,"NFD has missing sectors");
+            sectorOffsets.insert(sectorOffsets.end(),row.begin(),row.begin()+used);
+        }
+        require(size && offset==length && sectorOffsets.size()%(heads*perTrack)==0,"Invalid NFD capacity");
+        sectorSize=size; bytes=uint64_t(size)*sectorOffsets.size(); floppy=true; format="nfd";
+        return true;
+    }
     bool openD88(uint64_t length) {
         if (length < 0x2b0) return false;
         std::array<uint8_t,0x2b0> header{};
@@ -138,7 +188,7 @@ struct HdiDisk {
             if (!at) continue;
             require(at >= header.size() && at + 16 <= length, "D88 track is truncated");
             std::array<uint8_t,16> record{};
-            fseeko(file, off_t(at), SEEK_SET);
+            fseeko(file, int64_t(at), SEEK_SET);
             require(fread(record.data(), 1, record.size(), file) == record.size(), "D88 sector header is truncated");
             unsigned count = word(record.data() + 4);
             require(count > 0 && count <= 36, "D88 track layout is unsupported");
@@ -146,7 +196,7 @@ struct HdiDisk {
             require(perTrack == count, "D88 has irregular tracks");
             for (unsigned index = 0; index < count; ++index) {
                 require(at + 16 <= length, "D88 sector header is truncated");
-                fseeko(file, off_t(at), SEEK_SET);
+                fseeko(file, int64_t(at), SEEK_SET);
                 require(fread(record.data(), 1, record.size(), file) == record.size(), "D88 sector header is truncated");
                 unsigned size = word(record.data() + 14);
                 require(record[0] * 2u + record[1] == track && record[1] < 2 && record[2] > 0 && record[2] <= perTrack,
@@ -178,12 +228,12 @@ struct HdiDisk {
     }
     explicit HdiDisk(const std::string& path, bool write, bool allowFloppy = false, int requested = -1) {
         readOnly=!write;
-        file = write ? fopen(path.c_str(), "r+b") : mediaStream(path.c_str());
+        file = openVolume(path,write);
         require(file != nullptr, "Cannot open DOS disk image");
         try {
             fseeko(file, 0, SEEK_END);
             uint64_t length = uint64_t(ftello(file));
-            if (allowFloppy && openD88(length)) {
+            if (allowFloppy && (openNfd(length) || openD88(length))) {
                 std::vector<uint8_t> boot(sectorSize);
                 require(transfer(0, 1, boot.data(), false), "Cannot read floppy boot sector");
                 signature = {boot[510], boot[511]};
@@ -216,20 +266,20 @@ struct HdiDisk {
                 require(physical>=512,"FDI uses 256-byte physical sectors");
                 volume = headerSize; bytes = payload; sectorSize = physical; floppy = true; format = "fdi";
                 std::array<uint8_t,512> boot{};
-                fseeko(file, off_t(volume), SEEK_SET);
+                fseeko(file, int64_t(volume), SEEK_SET);
                 require(fread(boot.data(), 1, boot.size(), file) == boot.size(), "Floppy boot sector is truncated");
                 signature = {boot[510], boot[511]};
                 detectLayout();
                 return;
             }
             std::array<uint8_t,512> table{};
-            fseeko(file, off_t(headerSize + physical), SEEK_SET);
+            fseeko(file, int64_t(headerSize + physical), SEEK_SET);
             require(fread(table.data(), 1, table.size(), file) == table.size(), "PC-98 partition table is truncated");
             // Legacy 256-byte IPL1 tables have eight entries, followed by a full
             // erased sector. Never ignore a partially populated second sector.
             std::array<char,4> ipl{};
             bool shortTable=physical==256 && std::all_of(table.begin()+256,table.end(),[](uint8_t x){return x==0xe5;}) &&
-                !fseeko(file,off_t(headerSize+4),SEEK_SET) && fread(ipl.data(),1,4,file)==4 && !memcmp(ipl.data(),"IPL1",4);
+                !fseeko(file,int64_t(headerSize+4),SEEK_SET) && fread(ipl.data(),1,4,file)==4 && !memcmp(ipl.data(),"IPL1",4);
             std::vector<std::pair<uint64_t,uint64_t>> spans;
             int best = -1;
             for (unsigned index = 0; index < (shortTable ? 8u : 16u); index++) {
@@ -257,7 +307,7 @@ struct HdiDisk {
                 spans.emplace_back(start,end);
                 if (!((mid == 0x21 && (sid == 1 || sid == 0x21)) || (mid == 0x20 && (sid == 1 || sid == 0x11)))) continue;
                 std::array<uint8_t,512> boot{};
-                require(!fseeko(file, off_t(headerSize + start), SEEK_SET) &&
+                require(!fseeko(file, int64_t(headerSize + start), SEEK_SET) &&
                         fread(boot.data(), 1, boot.size(), file) == boot.size(), "Cannot read DOS partition");
                 unsigned logical = word(boot.data() + 11);
                 uint64_t count = word(boot.data() + 19);
@@ -311,9 +361,11 @@ void writeFile(const char* name, const std::string& bytes, bool replace) {
     fatResult(result, "Write DOS file"); fatResult(close, "Close DOS file");
     require(written == bytes.size(), "DOS disk is full");
 }
+#ifndef _WIN32
 void throwJava(JNIEnv* env, const std::exception& error) {
     env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
 }
+#endif
 void requireDosSystem() {
     FILINFO kernel{};
     bool freedos = f_stat("0:/KERNEL.SYS", &kernel) == FR_OK && !(kernel.fattrib & AM_DIR) && kernel.fsize > 0;
@@ -338,6 +390,7 @@ std::string jsonText(const std::string& value) {
     }
     return result + "\"";
 }
+#ifndef _WIN32
 void copyDisk(const std::string& sourcePath, const std::string& target, bool& created) {
     int output = ::open(target.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
     require(output >= 0, "Output disk already exists or cannot be created");
@@ -354,6 +407,7 @@ void copyDisk(const std::string& sourcePath, const std::string& target, bool& cr
     mediaClose(source);
     require(close(output)==0,"Copying DOS template failed");
 }
+#endif
 }
 
 extern "C" DSTATUS disk_initialize(BYTE drive) { return drive == 0 && currentDisk ? 0 : STA_NOINIT; }
@@ -404,6 +458,7 @@ extern "C" DRESULT disk_ioctl(BYTE drive, BYTE command, void* buffer) {
     }
 }
 
+#ifndef _WIN32
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_hdiInfo(JNIEnv* env, jclass, jstring path) {
     std::lock_guard<std::mutex> lock(fatMutex);
     try {
@@ -424,6 +479,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_necmobile_Native_dosAutoexec(JN
         return result;
     } catch (const std::exception& error) { throwJava(env, error); return nullptr; }
 }
+#endif
 namespace {
 std::set<std::string> probeDriveB(const std::string& path, unsigned& budget) {
     std::set<std::string> markers;
@@ -472,7 +528,7 @@ std::string inspectVolume(Volume& volume) {
             }
         }
         f_closedir(&directory);
-        std::string programs, batches, configs, paths, files, probes;
+        std::string programs, batches, configs, paths, files, probes, directories;
         std::set<std::string> seenPaths;
         unsigned visited = 0, scanBudget = 12*1024*1024, scriptBudget = 512*1024;
         std::function<void(const std::string&, unsigned)> scan = [&](const std::string& parent, unsigned depth) {
@@ -489,7 +545,11 @@ std::string inspectVolume(Volume& volume) {
                     require(seenPaths.insert(path).second, "Duplicate DOS directory entry");
                     if (!paths.empty()) paths += ',';
                     paths += jsonText(path);
-                    if (info.fattrib & AM_DIR) scan(path + "/", depth + 1);
+                    if (info.fattrib & AM_DIR) {
+                        if(!directories.empty()) directories+=',';
+                        directories+=jsonText(path);
+                        scan(path + "/", depth + 1);
+                    }
                     else if (info.fsize) {
                         if(!files.empty())files+=',';
                         files+=jsonText(path);
@@ -535,13 +595,16 @@ std::string inspectVolume(Volume& volume) {
                 ",\"boot\":" + jsonText(kind) + ",\"system\":" + jsonText(freedos ? "freedos" : msdos ? "msdos" : "") +
                 ",\"inferred\":" + (volume.disk.inferred ? "true":"false") +
                 ",\"partitions\":" + std::to_string(volume.disk.partitions) + ",\"partition\":" + std::to_string(volume.disk.selected) +
-                ",\"partitionTypes\":" + jsonText(volume.disk.partitionTypes) +
+                ",\"partitionTypes\":" + jsonText(volume.disk.partitionTypes) + ",\"directories\":[" + directories + "]" +
                 ",\"paths\":[" + paths + "],\"files\":[" + files + "],\"configs\":[" + configs + "],\"driveBProbes\":[" + probes + "]" +
                 ",\"sectorSize\":" + std::to_string(volume.disk.sectorSize) + ",\"autoexec\":" + jsonText(readFile("0:/AUTOEXEC.BAT")) +
                 ",\"config\":" + jsonText(readFile("0:/CONFIG.SYS")) + ",\"entries\":[" + entries + "],\"programs\":[" + programs + "],\"batches\":[" + batches + "]}";
         return result;
 }
 }
+#ifdef _WIN32
+#include "dos_bridge.inc"
+#else
 extern "C" JNIEXPORT jstring JNICALL Java_org_necmobile_Native_inspectDisk(JNIEnv* env, jclass, jstring path) {
     std::lock_guard<std::mutex> lock(fatMutex);
     try {
@@ -832,3 +895,4 @@ extern "C" JNIEXPORT void JNICALL Java_org_necmobile_Native_buildDosDisk(JNIEnv*
         throwJava(env, error);
     }
 }
+#endif
