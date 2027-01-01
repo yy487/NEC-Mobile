@@ -44,7 +44,7 @@ private val tabSymbols=listOf(LibrarySymbol.Library,LibrarySymbol.Book,LibrarySy
     platform:Int, games:List<GameLibrary.Game>, platformChange:(Int)->Unit, add:()->Unit,
     start:(GameLibrary.Game)->Unit, hasSession:(String)->Boolean, manage:(GameLibrary.Game)->Unit, museum:()->Unit,
     trackpad:Boolean, togglePad:()->Unit, tab:String, panelKey:String, windowTitle:String?,
-    busy:Boolean, windowState:androidx.compose.runtime.saveable.SaveableStateHolder,
+    busy:Boolean, windowState:androidx.compose.runtime.saveable.SaveableStateHolder, updateAvailable:Boolean,
     closeWindow:()->Unit, navigate:(String)->Unit, panel:@Composable ()->Unit
 ){
     val atlas=ImageBitmap.imageResource(R.drawable.desk_sprites)
@@ -184,7 +184,7 @@ private val tabSymbols=listOf(LibrarySymbol.Library,LibrarySymbol.Book,LibrarySy
                     .clickable(enabled=!busy){if(id=="library")open=true;navigate(id)},
                     horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                     LibraryIcon(tabSymbols[i],Modifier.size(15.dp),if(active)DeskBlue else DeskInk)
-                    Text(labels[i],Modifier.padding(start=4.dp),color=if(active)DeskBlue else DeskInk,fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,fontSize=12.sp,maxLines=1)
+                    Text(if(id=="updates" && updateAvailable)"有新版本" else labels[i],Modifier.padding(start=4.dp),color=if(active)DeskBlue else DeskInk,fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,fontSize=12.sp,maxLines=1)
                 }
             }
         }

@@ -6,12 +6,12 @@
 
 Play PC-88 and PC-98 games on Android. NEC Mobile brings the M88 PC-88 core and the NP2kai PC-98 core into one app, with separate game libraries, resources, and machine settings for each platform.
 
-**v1.3 stable release**, for **ARM64 devices running Android 8.0 or later**.
+**v1.5 stable release** (versionCode 34), for **ARM64 devices running Android 8.0 or later**.
 
-The source tree is at **v1.5** (versionCode 34). It adds automatic pairing of PC-98 boot disks with CUE/BIN CDs, a Debug panel, external mouse capture, and CRT filters. The downloads below still point to v1.3.
+This release supports PC-98 boot disks with CUE/BIN CDs, a Debug panel, external mouse capture, CRT filters and NECZ disk compression. It also fixes update notifications. Install over your current copy to keep games and saves.
 
-- [Download the Android APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
-- [Download the source archive](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
+- [Download the Android 1.5 APK with bundled BIOS](https://github.com/yy487/NEC-Mobile/releases/download/v1.5/NEC-Mobile-1.5-builtin-bios-arm64.apk)
+- [Latest release](https://github.com/yy487/NEC-Mobile/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -22,7 +22,7 @@ The source tree is at **v1.5** (versionCode 34). It adds automatic pairing of PC
 - Six manual save-state slots per game, plus separate quick-save and automatic session slots.
 - SF2 MIDI synthesis and audio recovery after backgrounding or output-device changes.
 - A dark-green Compose / Material 3 interface with platform switching, a recent-game card, game management, and launch-media sheets.
-- Open **设置 → 最近更新** for release notes and update checks.
+- Open **设置 → 最近更新** for release notes, the installed and published versions, and the last check time. Only stable releases with an ARM64 APK trigger an update. Manual checks bypass the 12-hour cache. In-app indicators work without Android notification permission.
 - An independent automatic session slot, speed and aspect controls, and phone audio settings.
 - Import PC-98 DOS folders into private HDI disks and use ANEX86, FREECG98, or NP2 BMP fonts. The bundled-BIOS APK also provides N88-BASIC.
 

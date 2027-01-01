@@ -38,7 +38,7 @@ internal enum class GamePanel(val label:String) {
     Overview("概览"), Media("磁盘"), Options("配置"), Files("资料")
 }
 
-@Composable internal fun LibraryBar(current:LibraryPage, enabled:Boolean, pending:Int, navigate:(String)->Unit) {
+@Composable internal fun LibraryBar(current:LibraryPage, enabled:Boolean, pending:Int, updateAvailable:Boolean, navigate:(String)->Unit) {
     Column(Modifier.background(Color(0xff1c231f)).navigationBarsPadding()) {
         HorizontalDivider(color=LibraryLine)
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp)) {
@@ -51,7 +51,7 @@ internal enum class GamePanel(val label:String) {
                     Box(Modifier.size(56.dp,27.dp).background(if(selected)Color(0xff344635) else Color.Transparent,
                         RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center) {
                         LibraryIcon(tab.symbol,tint=color)
-                        if(tab==LibraryPage.Manage && pending>0) Box(Modifier.align(Alignment.TopEnd)
+                        if((tab==LibraryPage.Manage && pending>0) || (tab==LibraryPage.Settings && updateAvailable)) Box(Modifier.align(Alignment.TopEnd)
                             .padding(end=6.dp).size(7.dp).background(Color(0xffffce7c),RoundedCornerShape(4.dp)))
                     }
                     Text(tab.title,fontSize=13.sp,color=if(selected)LibraryText else LibraryMuted)

@@ -17,5 +17,6 @@ NEC Mobile adaptations include the following changes.
 - Per-game selection of six BASIC modes, CPU ratios, sub CPU scheduling, CPU/floppy waits, DIP switches, PCG, and display timing through the Android adapter.
 - Shared bounded mono PCM WAV loading for OPNA rhythm, RYM/RIM alias handling, and array replacement after the complete sample bank is read.
 - Idempotent sound-device cleanup in destruction, including machines whose initialization did not finish.
+- Read-only main and disk Z80 register snapshots for the Debug panel through the version 2 core interface.
 
 The native adapter adds D88 internal-disk selection, machine configuration, save-state file handling, and shutdown ordering for the Android lifecycle. The preparation script records the changes applied to the vendor source. [Adapter](../../native/pc88/adapter.cpp) · [Preparation script](../../scripts/prepare_m88.py)

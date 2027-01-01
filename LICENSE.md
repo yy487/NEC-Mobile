@@ -28,3 +28,5 @@ NP2kai retains additional notices for CPU implementations, FM synthesis, SoftFlo
 NEC Mobile's NP2kai changes include real floppy control and media status, state-file results, MIDI forwarding, complete sound BIOS loading and interrupt return handling, a sound BIOS switch, font-format reporting and translated-font handling, and NFD signature detection and read bounds. The modified source and preparation script accompany this release. [Preparation script](scripts/prepare_np2kai.py)
 
 Version 1.3 also adds a bounded, local trace of selected real-mode DOS file operations in the NP2kai interrupt and libretro paths. The [trace implementation](third_party/np2kai-source/sdl/libretro/nec_dos_trace.h) ships with the modified core sources.
+
+Version 1.5 extends that trace to VM86 mode and adds the read-only [CUE/BIN reader](native/pc98/cd_image.h), CD-ROM support through IDE/ATAPI and selected BIOS interfaces, CD-DA playback, CPU fault reports and register snapshots. The [NP2kai bridge](native/pc98/np2_bridge.h) connects these changes to the emulator.

@@ -6,12 +6,12 @@
 
 在 Android 上运行 PC-88 和 PC-98 游戏。项目将 M88 的 PC-88 内核与 NP2kai 的 PC-98 内核集成到同一个应用，分别管理两种平台的游戏、资源和机器配置。
 
-当前正式版为 **v1.3**（versionCode 32），适用于 **Android 8.0 及以上、ARM64** 设备。
+当前正式版为 **v1.5**（versionCode 34），适用于 **Android 8.0 及以上、ARM64** 设备。
 
-当前源码为 **v1.5**（versionCode 34），新增 PC-98 引导盘与 CUE/BIN 光盘自动配盘、独立 Debug 面板、外接鼠标捕获和 CRT 滤镜。下方下载链接仍指向已发布的 v1.3。
+本版新增 PC-98 引导盘与 CUE/BIN 光盘自动配盘、独立 Debug 面板、外接鼠标捕获和 CRT 滤镜，支持 NECZ 压缩磁盘，并修复了更新提示。升级时直接覆盖安装，请保留原应用和游戏数据。
 
-- [下载 Android 安装包（内置 BIOS）](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
-- [下载源码包](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [最新发布](https://github.com/yy487/NEC-Mobile/releases/latest) · [更新记录](CHANGELOG.md)
+- [下载 Android 1.5 安装包（内置 BIOS）](https://github.com/yy487/NEC-Mobile/releases/download/v1.5/NEC-Mobile-1.5-builtin-bios-arm64.apk)
+- [最新发布](https://github.com/yy487/NEC-Mobile/releases/latest) · [更新记录](CHANGELOG.md)
 
 ## 功能
 
@@ -188,7 +188,11 @@ PC-98 默认将滑动方向和屏幕方向键的短点发送为一个模拟帧�
 
 首次启动可跟随四步引导，之后从 **设置 → 新手引导** 重看。添加游戏默认使用文件夹名或 ZIP 名；选择单独镜像时优先使用可识别的共同父目录，无法取得时使用首张镜像名。开启“手动填写游戏名”可以改名。
 
-**最近更新** 可手动检查或启用联网自动检查。系统更新提醒需允许通知。稳定版从 GitHub Release 获取，连接失败时尝试官网清单。国内镜像可在“更新源与通知”填写发行方的 HTTPS 清单地址，结构沿用官网的 releases.json，各安装包可提供 mirror 备用下载地址。下载和安装由用户确认。
+**设置 → 最近更新** 会显示本机版本、更新源提供的稳定版及检查时间。默认读取 GitHub Releases，连接失败或找不到合适的 APK 时尝试官网清单。只有正式发布并附带 ARM64 APK 的版本会触发升级提醒。本地构建、Git 提交和预发布版不会触发提醒。本机版本高于公开版本时会标明差异，不提供降级下载。
+
+启用联网自动检查后，应用在启动和回到前台时检查，成功结果缓存 12 小时，失败后 15 分钟可再次自动尝试。系统另按约 24 小时的周期在联网时安排后台任务，省电限制可能推迟执行。手动检查可跳过缓存。发现新版时，经典列表的「设置」会显示提示点，电脑桌面显示「有新版本」。系统通知需要单独授权，可点「启用系统更新提醒」。下载和安装由用户确认。
+
+国内镜像可在「更新源与通知」中填写发行方的 HTTPS 清单地址，结构沿用官网的 releases.json，各安装包可提供 mirror 备用下载地址。
 
 ## 机器、音源与 MIDI
 

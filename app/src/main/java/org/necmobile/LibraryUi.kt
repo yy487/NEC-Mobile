@@ -75,7 +75,8 @@ internal class LibraryUi(private val activity: MainActivity) {
     private var firstGuide by mutableStateOf(false)
     private var about by mutableStateOf(false)
     var checkingUpdates by mutableStateOf(false)
-    var updateStatus by mutableStateOf(ReleaseUpdates.prefs(activity).getString("status","").orEmpty())
+    private var update by mutableStateOf(ReleaseUpdates.Result(activity))
+    fun refreshUpdates() { update = ReleaseUpdates.Result(activity) }
     fun openUpdates() { page = "updates" }
     fun openGuide() { firstGuide=false; page = "settings"; guideStep = 0 }
     private fun finishWelcome() { welcome=false; preferences.edit().putBoolean("guideSeen",true).apply() }
@@ -149,6 +150,14 @@ internal class LibraryUi(private val activity: MainActivity) {
             }
         }
         val snackbar = remember { SnackbarHostState() }
+        DisposableEffect(Unit) {
+            val prefs = ReleaseUpdates.prefs(activity)
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "checked" || key == "feed") refreshUpdates()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
         val progress = activity.progressText()
         val busy = activity.isWorking()
         LaunchedEffect(progress, busy) {
@@ -189,7 +198,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                             if(next!=platform){settingsGame=null;managementGame=null;activity.selectPlatform(next)}
                         },activity::addGame,activity::playOrContinue,activity::hasSession,::openManagement,{exhibit=true},trackpad,{
                             trackpad=!trackpad;preferences.edit().putBoolean("desktop-trackpad",trackpad).apply()
-                        },page,panelKey,title,busy,panelState,closeWindow={
+                        },page,panelKey,title,busy,panelState,update.available,closeWindow={
                             when{settingsGame!=null->settingsGame=null;managementGame!=null->managementGame=null;else->page="library"}
                         },navigate={tab->managementGame=null;settingsGame=null;page=tab}){
                             when{
@@ -300,7 +309,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                 }
             })
         }, bottomBar = {
-            LibraryBar(screen,!activity.isWorking(),pending.size){page=it}
+            LibraryBar(screen,!activity.isWorking(),pending.size,update.available){page=it}
         }) { padding ->
             panelState.SaveableStateProvider("phone/"+page+"/"+platform) {
                 val content=Modifier.padding(padding)
@@ -548,7 +557,7 @@ internal class LibraryUi(private val activity: MainActivity) {
                 SettingRow(LibrarySymbol.Audio, "手机音频输出", "采样率与缓冲", "跟随系统") { activity.openPlatformSetting("audio") }
             }
             2 -> Section("帮助") {
-                if(!desktop) SettingRow(LibrarySymbol.Book,"最近更新",updateStatus.ifEmpty{"版本记录与更新检查"}){openUpdates()}
+                if(!desktop) SettingRow(LibrarySymbol.Book,"最近更新",update.status.ifEmpty{"版本记录与更新检查"}){openUpdates()}
                 SettingRow(LibrarySymbol.Monitor,"实机展厅","旋转机身，点选部件"){ exhibit=true }
                 HorizontalDivider(color=LibraryLine)
                 SettingRow(LibrarySymbol.Book, "新手引导", "导入、换盘、操作与存档") { openGuide() }
@@ -597,21 +606,29 @@ internal class LibraryUi(private val activity: MainActivity) {
             if (notes == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) { Text("联网自动检查",Modifier.weight(1f)); Switch(enabled,{enabled=it; activity.enableUpdates(it)}) }
-                if(updateStatus.isNotBlank()) Text(updateStatus,color=LibraryAccent)
+                if(update.status.isNotBlank()) Text(update.status,color=if(update.failed) MaterialTheme.colorScheme.error else LibraryAccent)
+                if(update.checked>0) {
+                    val at=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(update.checked))
+                    Text(listOf(update.source,"上次检查 $at").filter { it.isNotBlank() }.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
+                }
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={activity.checkUpdates(true)},enabled=!checkingUpdates){Text(if(checkingUpdates)"检查中…" else "检查更新")}
-                    val download=prefs.getString("download","").orEmpty()
+                    val download=update.download
                     if(download.isNotEmpty()) Button(onClick={activity.openDownload(download)}){Text("下载 APK")}
                 }
-                val alternate=prefs.getString("mirror","").orEmpty()
+                val alternate=update.mirror
                 if(alternate.isNotEmpty()) TextButton(onClick={activity.openDownload(alternate)}){Text("备用下载")}
+                if(enabled && !update.notifications) {
+                    Text("系统通知未开启，发现新版本时仍会在应用内提示。",style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
+                    TextButton(onClick={activity.allowUpdateNotifications()}){Text("启用系统更新提醒")}
+                }
                 var sources by remember { mutableStateOf(false) }
                 TextButton(onClick={sources=!sources}){Text("更新源与通知")}
                 if(sources) {
                     Text("默认使用 GitHub Release，连接失败时尝试官网。可优先使用发行方提供的 HTTPS 镜像清单。",style=MaterialTheme.typography.bodySmall)
                     OutlinedTextField(mirror,{mirror=it},singleLine=true,label={Text("镜像清单 URL（可留空）")},modifier=Modifier.fillMaxWidth())
-                    TextButton(onClick={prefs.edit().putString("feed",mirror.trim()).apply();activity.checkUpdates(true)},enabled=mirror.isBlank()||ReleaseUpdates.https(mirror.trim())){Text("保存并检查")}
-                    if(enabled) TextButton(onClick={activity.enableUpdates(true)}){Text("启用系统更新提醒")}
+                    TextButton(onClick={prefs.edit().putString("feed",mirror.trim()).apply();activity.checkUpdates(true)},enabled=!checkingUpdates && (mirror.isBlank()||ReleaseUpdates.https(mirror.trim()))){Text("保存并检查")}
+                    if(enabled && update.notifications) Text("系统更新提醒已开启",style=MaterialTheme.typography.bodySmall,color=LibraryMuted)
                 }
             } }
             if (loadError.isNotEmpty()) item { Text("更新日志读取失败 · $loadError", color = MaterialTheme.colorScheme.error) }

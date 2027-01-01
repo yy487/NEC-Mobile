@@ -3,6 +3,8 @@ package org.necmobile;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -14,6 +16,8 @@ import android.os.ResultReceiver;
 import android.util.LruCache;
 import android.widget.*;
 import androidx.activity.ComponentActivity;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -30,6 +34,11 @@ public final class MainActivity extends ComponentActivity {
     private int platform;
     private GameLibrary games;
     private LibraryUi ui;
+    private final ActivityResultLauncher<String> updatePermission=registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),granted->{
+                ui.refreshUpdates();
+                if(granted && ReleaseUpdates.prefs(this).getBoolean("enabled",true)) checkUpdates(false);
+            });
     private StorageFeed storageFeed;
     private List<GameLibrary.Game> entries = new ArrayList<>();
     private static final class Cover {
@@ -61,24 +70,39 @@ public final class MainActivity extends ComponentActivity {
         selectPlatform(getSharedPreferences("library-ui", MODE_PRIVATE).getInt("platform", 98));
         if (getIntent().getBooleanExtra("updates",false)) ui.openUpdates();
         ReleaseUpdates.schedule(this);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        ui.refreshUpdates();
         if (ReleaseUpdates.prefs(this).getBoolean("enabled",true)) checkUpdates(false);
     }
     void checkUpdates(boolean manual) {
         if (ui.getCheckingUpdates()) return;
         ui.setCheckingUpdates(true);
         new Thread(()->{
-            String message=ReleaseUpdates.check(this,manual);
-            postUi(()->{ui.setCheckingUpdates(false); ui.setUpdateStatus(message);});
+            try { ReleaseUpdates.check(getApplicationContext(),manual); }
+            finally { postUi(()->{ui.setCheckingUpdates(false); ui.refreshUpdates();}); }
         },"release-check").start();
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent); setIntent(intent);
-        if (intent.getBooleanExtra("updates",false)) ui.openUpdates();
+        if (intent.getBooleanExtra("updates",false)) { ui.refreshUpdates(); ui.openUpdates(); }
     }
     void enableUpdates(boolean enabled) {
         ReleaseUpdates.prefs(this).edit().putBoolean("enabled",enabled).apply(); ReleaseUpdates.schedule(this);
-        if (enabled && android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},91);
-        if (enabled) checkUpdates(true);
+        ui.refreshUpdates();
+        if (enabled) checkUpdates(false);
+    }
+    void allowUpdateNotifications() {
+        String permission=android.Manifest.permission.POST_NOTIFICATIONS;
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED &&
+                (!ReleaseUpdates.prefs(this).getBoolean("askedNotifications",false) || shouldShowRequestPermissionRationale(permission))) {
+            ReleaseUpdates.prefs(this).edit().putBoolean("askedNotifications",true).apply();
+            updatePermission.launch(permission);
+            return;
+        }
+        try { startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())); }
+        catch (ActivityNotFoundException missing) { error(new IOException("请在系统设置中允许 NEC Mobile 的版本更新通知")); }
     }
     void openDownload(String url) {
         if (ReleaseUpdates.https(url)) try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }

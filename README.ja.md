@@ -6,12 +6,12 @@
 
 PC-88 と PC-98 のゲームを Android で遊ぶためのエミュレーターです。M88 の PC-88 コアと NP2kai の PC-98 コアを一つのアプリに組み込み、ゲームライブラリ、リソース、マシン設定をプラットフォームごとに管理します。
 
-**v1.3 正式版**。**Android 8.0 以降の ARM64 端末**に対応しています。
+**v1.5 正式版**（versionCode 34）。**Android 8.0 以降の ARM64 端末**に対応しています。
 
-ソースコードは **v1.5**（versionCode 34）です。PC-98 の起動ディスクと CUE/BIN 形式の CD-ROM の自動設定、専用 Debug パネル、外付けマウスのキャプチャ、CRT フィルターを追加しました。以下のダウンロード先は引き続き v1.3 です。
+PC-98 の起動ディスクと CUE/BIN 形式の CD-ROM の自動設定、専用 Debug パネル、外付けマウスのキャプチャ、CRT フィルター、NECZ ディスク圧縮に対応し、更新通知を修正しました。ゲームとセーブデータを保持するには、既存のアプリに上書きインストールしてください。
 
-- [Android APK をダウンロード（BIOS 同梱）](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk)
-- [ソースコードをダウンロード](https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip) · [最新リリース](https://github.com/yy487/NEC-Mobile/releases/latest) · [更新履歴](CHANGELOG.md)
+- [Android 1.5 APK をダウンロード（BIOS 同梱）](https://github.com/yy487/NEC-Mobile/releases/download/v1.5/NEC-Mobile-1.5-builtin-bios-arm64.apk)
+- [最新リリース](https://github.com/yy487/NEC-Mobile/releases/latest) · [更新履歴](CHANGELOG.md)
 
 ## 主な機能
 
@@ -22,7 +22,7 @@ PC-88 と PC-98 のゲームを Android で遊ぶためのエミュレーター�
 - 各ゲームに 6 個の手動スロットと、独立したクイックセーブ、自動セッション保存スロット。
 - SF2 を使った MIDI 合成と、バックグラウンド移行や音声出力先の変更に伴う音声復帰処理。
 - 深緑色の Compose / Material 3 UI、上部のプラットフォーム切り替え、最近のゲーム、ゲーム管理画面、起動ディスク選択シート。
-- **设置 → 最近更新** で更新履歴と最新版を確認できます。
+- **设置 → 最近更新** で更新履歴、インストール済みのバージョン、公開版と最終確認時刻を確認できます。ARM64 APK がある正式版のみが更新対象です。手動確認は 12 時間のキャッシュを使いません。通知を許可しなくてもアプリ内に更新が表示されます。
 - 独立した自動セッション保存、実行速度、画面比率、端末の音声出力設定。
 - PC-98 DOS フォルダーから専用 HDI を作成し、ANEX86・FREECG98・NP2 の BMP フォントに対応。BIOS 同梱 APK は N88-BASIC も提供。
 
