@@ -15,7 +15,9 @@ Windows 版本由 `NEC.Desktop.csproj` 中的 `Version` 定义，可在「设置
 
 在 NEC Nexus 根目录执行 `pwsh -NoProfile -File .\build-windows.ps1 -Package`，生成 `release/` 下的 x64 ZIP。首次发布需从 NuGet 官方源获取与 SDK 配套的运行时和发布工具。后续可使用项目的依赖缓存。打包使用独立的暂存目录，保留 `portable.mode`，不从现用目录收集游戏、存档或配置。
 
-托管程序集打入主程序，原生库单独放置，运行时无需释放到系统临时目录。应用及内核源码和 FreeDOS 对应源码随包放在 `sources/`。从所附源码单独构建时，把程序随附的 `firmware/` 复制到源码的 `app/src/main/assets/firmware/`，在源码根目录执行 `pwsh -NoProfile -File .\windows\build.ps1 -SelfContained -TempRoot .\temp\build -OutputDirectory .\release\portable`。输出路径须为新目录。
+托管程序集打入主程序，原生库单独放置，运行时无需释放到系统临时目录。[Windows 1.0 便携包](https://github.com/yy487/NEC-Mobile/releases/download/windows-v1.0/NEC-Mobile-1.0-Windows-x64-portable.zip) 的应用、内核和 FreeDOS 对应源码见 [windows-v1.0](https://github.com/yy487/NEC-Mobile/tree/windows-v1.0)。正式打包时向 `windows/package.ps1` 传入 `-PublishedTag windows-v1.0`，运行说明将包含该版本的源码链接。省略此参数时，离线包在 `sources/` 内附带源码。
+
+从离线包的源码构建时，把程序随附的 `firmware/` 复制到源码的 `app/src/main/assets/firmware/`，在源码根目录执行 `pwsh -NoProfile -File .\windows\build.ps1 -SelfContained -TempRoot .\temp\build -OutputDirectory .\release\portable`。输出路径须为新目录。
 
 ## 构建
 

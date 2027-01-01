@@ -1,6 +1,8 @@
 # NEC Mobile · Windows 1.0
 
-本分支包含 Windows x64 桌面端。请查看 [Windows 使用说明](windows/使用说明.md) 和 [1.0 版功能与构建说明](windows/README.md)。桌面端版本独立管理，以下文档和下载链接对应原有 Android 基线。
+本分支包含 Windows x64 桌面端。[下载 Windows 1.0 自包含便携包](https://github.com/yy487/NEC-Mobile/releases/download/windows-v1.0/NEC-Mobile-1.0-Windows-x64-portable.zip) · [使用说明](windows/使用说明.md) · [功能与构建说明](windows/README.md)
+
+完整解压后运行 `NEC.Desktop.exe`，无需另装 .NET。升级前请备份 `UserData`。桌面端版本独立管理，以下文档和下载链接对应原有 Android 基线。
 
 ## Android
 
