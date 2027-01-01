@@ -1,6 +1,6 @@
 ---
 import { copy } from '../lib/copy';
-import { apk, bytes, date, number, markdown, type Language, type ReleaseData } from '../lib/site';
+import { apk, bytes, date, number, markdown, windowsZip, type Language, type ReleaseData } from '../lib/site';
 const { lang, data, full = false } = Astro.props as { lang: Language; data: ReleaseData; full?: boolean };
 const c = copy[lang];
 ---
@@ -11,7 +11,7 @@ const c = copy[lang];
   {full && <p class="small muted original-note">{c.originalNotes}</p>}
   <div class="releases">
     {data.releases.map(release => {
-      const file = apk(release);
+      const file = apk(release) ?? windowsZip(release);
       return <details class="release-entry" data-prerelease={String(release.prerelease)} open={full && release.id === data.latestId}>
         <summary><div class="release-entry-title"><strong class="mono">{release.tag}</strong><span class:list={['badge', release.prerelease ? 'preview' : '']}>{release.prerelease ? c.prerelease : release.id === data.latestId ? c.latest : c.stable}</span></div><span class="release-entry-meta">{date(release.publishedAt, lang)}{file && <span class="file-meta">{bytes(file.size)} · {number(file.downloads, lang)} {c.fileDownloads}</span>}</span><span class="chevron" aria-hidden="true"></span></summary>
         <div class="release-entry-body">

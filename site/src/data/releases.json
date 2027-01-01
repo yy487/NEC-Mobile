@@ -1,7 +1,43 @@
 {
-  "fetchedAt": "2026-12-13T12:56:04.570Z",
-  "latestId": 480401310,
+  "fetchedAt": "2027-01-01T14:42:27.976Z",
+  "latestId": 506555699,
   "releases": [
+    {
+      "id": 506563562,
+      "tag": "windows-v1.0",
+      "name": "NEC Mobile · Windows 1.0 x64",
+      "publishedAt": "2027-01-01T14:41:49Z",
+      "prerelease": false,
+      "url": "https://github.com/yy487/NEC-Mobile/releases/tag/windows-v1.0",
+      "body": "**Windows 10 / 11 x64 自包含便携版**，已包含 .NET 10 桌面运行时。请先把 ZIP 完整解压到有写入权限的文件夹，再运行 `NEC.Desktop.exe`。保留同目录的 DLL、资源和 `portable.mode`。\n\n## Windows 1.0\n\n- **游戏库。** 拖入磁盘镜像、ZIP 或文件夹即可添加游戏。支持 PC-88 / PC-98 机型识别、磁盘管理、配套字库、DOS 启动环境与 NECZ 压缩磁盘。\n- **光盘游戏。** 一起导入引导盘、CUE 和全部 BIN，自动识别启动组合，支持混合音轨及 CD-DA。游戏仍需配套的 DOS 光驱驱动。\n- **游玩与画面。** 点击画面捕获鼠标，中键或 Ctrl+H 释放。F11 切换全屏，Ctrl+T 切换原画、柔和与经典 CRT 效果。\n- **存档和迁移。** 支持自动会话、即时档、撤销读档、倒带、截图及备份。Android 备份可迁移磁盘、游戏内进度和兼容配置，两端的机器即时档不能直接互用。\n- **Debug。** Ctrl+Shift+D 打开调试面板，支持逐帧、寄存器、只读 RAM、驱动器活动和 DOS 文件记录。\n\n已有 Windows 测试版的用户，请先退出游戏并备份 `UserData`，再将数据目录复制到新解压的程序目录。不要删除旧副本，直到确认游戏和进度都可读取。\n\n[下载 Windows 1.0 x64 便携包](https://github.com/yy487/NEC-Mobile/releases/download/windows-v1.0/NEC-Mobile-1.0-Windows-x64-portable.zip) · [使用说明](https://github.com/yy487/NEC-Mobile/blob/windows-v1.0/windows/使用说明.md)\n",
+      "assets": [
+        {
+          "id": 984209851,
+          "name": "NEC-Mobile-1.0-Windows-x64-portable.zip",
+          "size": 68230507,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/windows-v1.0/NEC-Mobile-1.0-Windows-x64-portable.zip"
+        }
+      ]
+    },
+    {
+      "id": 506555699,
+      "tag": "v1.5",
+      "name": "NEC Mobile v1.5 · Android",
+      "publishedAt": "2027-01-01T14:30:39Z",
+      "prerelease": false,
+      "url": "https://github.com/yy487/NEC-Mobile/releases/tag/v1.5",
+      "body": "适用于 **Android 8.0 及以上的 ARM64 设备**，版本号 1.5（versionCode 34）。本版内置 PC-98 BIOS 与 N88-BASIC，沿用原签名。**请直接覆盖安装**，卸载会清除应用内的游戏副本和存档。升级前建议从游戏的「资料」页备份重要进度。\n\n## 从 v1.3 升级后的主要变化\n\n1. **PC-98 光盘游戏。** 将引导软盘或硬盘、CUE 和全部 BIN 一起导入，支持自动配盘、混合音轨及 CD-DA 播放。游戏仍需配套的 DOS 光驱驱动。启动盘选错时可在「磁盘 → 启动环境与盘位」手动调整。\n2. **独立 Debug 面板。** 从工具球菜单进入，可暂停、逐帧执行、查看寄存器和只读内存，检查光驱读取与 DOS 文件访问，复制调试报告。\n3. **鼠标和画面。** 光盘游戏首次检测到鼠标通信后可自动切到触控板。外接鼠标可点击捕获，按中键、返回或 Ctrl+H 释放。「截图 / 相册 / 画面」支持在同一帧比较原画、柔和和经典 CRT 效果。\n4. **磁盘压缩与管理。** 新导入的磁盘默认使用 NECZ 分块压缩，支持批量整理和还原。需要把游戏内存档带到其他模拟器时，请使用「导出磁盘副本」。\n5. **更新提醒。** 「设置 → 最近更新」显示版本、更新源和检查时间。修复覆盖安装后仍提示旧版的问题。系统通知未开启时，应用内也会显示新版提示。\n\n[下载 Android 1.5 ARM64 安装包](https://github.com/yy487/NEC-Mobile/releases/download/v1.5/NEC-Mobile-1.5-builtin-bios-arm64.apk) · [使用文档](https://yy487.github.io/NEC-Mobile/docs/) · [English](https://yy487.github.io/NEC-Mobile/en/docs/) · [日本語](https://yy487.github.io/NEC-Mobile/ja/docs/)\n",
+      "assets": [
+        {
+          "id": 984170313,
+          "name": "NEC-Mobile-1.5-builtin-bios-arm64.apk",
+          "size": 13017859,
+          "downloads": 0,
+          "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.5/NEC-Mobile-1.5-builtin-bios-arm64.apk"
+        }
+      ]
+    },
     {
       "id": 480401310,
       "tag": "v1.3",
@@ -15,14 +51,14 @@
           "id": 874610758,
           "name": "NEC-Mobile-1.3-builtin-bios-arm64.apk",
           "size": 16390195,
-          "downloads": 0,
+          "downloads": 16,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-builtin-bios-arm64.apk"
         },
         {
           "id": 874610761,
           "name": "NEC-Mobile-1.3-sources.zip",
           "size": 14599271,
-          "downloads": 0,
+          "downloads": 3,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.3/NEC-Mobile-1.3-sources.zip"
         }
       ]
@@ -90,7 +126,7 @@
           "id": 816941277,
           "name": "NEC-Mobile-1.0-builtin-bios-arm64.apk",
           "size": 10207795,
-          "downloads": 18,
+          "downloads": 19,
           "url": "https://github.com/yy487/NEC-Mobile/releases/download/v1.0/NEC-Mobile-1.0-builtin-bios-arm64.apk"
         },
         {

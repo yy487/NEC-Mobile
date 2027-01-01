@@ -39,3 +39,6 @@ export function apk(release?: Release) {
     ?? release?.assets.find(asset => /\.apk$/i.test(asset.name));
 }
 export function source(release?: Release) { return release?.assets.find(asset => /sources.*\.zip$/i.test(asset.name)); }
+export function windowsZip(release?: Release) {
+  return release?.assets.find(asset => /windows-x64-portable\.zip$/i.test(asset.name));
+}

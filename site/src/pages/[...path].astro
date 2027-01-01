@@ -4,7 +4,7 @@ import Controls from '../components/Controls.astro';
 import ReleaseSummary from '../components/ReleaseSummary.astro';
 import ReleaseList from '../components/ReleaseList.astro';
 import { copy } from '../lib/copy';
-import { languages, pages, href, date, markdown, slug, apk, REPO, type Language, type Page, type ReleaseData } from '../lib/site';
+import { languages, pages, href, date, markdown, slug, apk, windowsZip, REPO, type Language, type Page, type ReleaseData } from '../lib/site';
 import snapshot from '../data/releases.json';
 import docsZh from '../../content/docs.zh.md?raw';
 import docsEn from '../../content/docs.en.md?raw';
@@ -25,7 +25,9 @@ export function getStaticPaths() {
 const { lang, page } = Astro.props as { lang: Language; page: Page };
 const c = copy[lang];
 const data = snapshot as ReleaseData;
-const latest = data.releases.find(release => release.id === data.latestId);
+const latest = data.releases.find(release => release.id === data.latestId && apk(release))
+  ?? data.releases.find(release => !release.prerelease && apk(release));
+const desktop = data.releases.find(release => !release.prerelease && windowsZip(release));
 const bundledBios = /builtin-bios/i.test(apk(latest)?.name ?? '');
 const documents = { docs: { zh: docsZh, en: docsEn, ja: docsJa }, about: { zh: aboutZh, en: aboutEn, ja: aboutJa }, roadmap: { zh: roadmapZh, en: roadmapEn, ja: roadmapJa } };
 const document = page === 'docs' || page === 'about' || page === 'roadmap' ? documents[page][lang] : '';
@@ -37,7 +39,7 @@ const highlights = latest?.body.split('\n').filter(line => /^\d+\. /.test(line))
     {page === 'home' ? <>
       <section class="hero">
         <div class="hero-copy"><p class="eyebrow">{c.eyebrow}</p><h1>{c.hero.split('\n').map((line, i) => <>{i > 0 && <br/>}{line}</>)}</h1><p class="hero-intro">{c.intro}</p><div class="actions"><a class="button primary" href={href(lang, 'download')}>{c.nav.download}</a><a class="button" href={href(lang, 'docs')}>{c.getStarted}</a></div><p class="small muted requirements">{c.requirements}</p></div>
-        <ReleaseSummary lang={lang} release={latest} />
+        <ReleaseSummary lang={lang} release={latest} showWindows={!!desktop} />
       </section>
       <section class="facts" aria-label={c.nav.features}>{c.quickFacts.map(([title, description]) => <div><h2>{title}</h2><p>{description}</p></div>)}</section>
       <Controls lang={lang} />
@@ -52,12 +54,21 @@ const highlights = latest?.body.split('\n').filter(line => /^\d+\. /.test(line))
       </>}
       {page === 'download' && <>
         <section class="download-top"><div><h2>{latest?.name ?? c.noStable}</h2><p class="download-requirements">{c.requirements}</p>{bundledBios && <p class="muted">{lang === 'zh' ? '安装包内置 PC-98 BIOS 与 N88-BASIC。覆盖升级后，选择一次“重新启动”，让新 ROM 生效。' : lang === 'en' ? 'The APK includes PC-98 BIOS and N88-BASIC. After upgrading, choose a fresh restart once to use the new ROM.' : 'PC-98 BIOS と N88-BASIC を同梱します。更新後は一度「重新启动」を選び、新しい ROM を使用してください。'}</p>}<a class="text-link" href={href(lang, 'docs')}>{c.docsLink}</a></div><ReleaseSummary lang={lang} release={latest} /></section>
+        {desktop && <section id="windows" class="download-top">
+          <div>
+            <h2>{desktop.name}</h2>
+            <p class="download-requirements">Windows 10 / 11 · x64</p>
+            <p class="muted">{c.windowsInstall}</p>
+            <a class="text-link" href={`${REPO}/blob/${desktop.tag}/windows/使用说明.md`}>{c.docsLink}</a>
+          </div>
+          <ReleaseSummary lang={lang} release={desktop} />
+        </section>}
         <p class="data-note">{c.syncedNote}<br/><span>{c.synced}：<time datetime={data.fetchedAt}>{date(data.fetchedAt, lang, true)} UTC+8</time></span></p>
         <ReleaseList lang={lang} data={data} />
       </>}
       {page === 'changelog' && <><p class="data-note">{c.synced}：<time datetime={data.fetchedAt}>{date(data.fetchedAt, lang, true)} UTC+8</time></p><ReleaseList lang={lang} data={data} full /></>}
       {page === 'compatibility' && <>
-        <section class="compat-section"><h2>{c.supportedFormats}</h2><div class="table-wrap"><table><thead><tr><th>{c.platform}</th><th>{c.format}</th></tr></thead><tbody><tr><th>PC-88</th><td>D88 / 88D</td></tr><tr><th>PC-98 FDD</th><td>D88 / 88D / D98 / 98D / FDI / NFD R0 · R1 / XDF / HDM</td></tr><tr><th>PC-98 HDD</th><td>HDI / NHD / HDD / THD</td></tr></tbody></table></div></section>
+        <section class="compat-section"><h2>{c.supportedFormats}</h2><div class="table-wrap"><table><thead><tr><th>{c.platform}</th><th>{c.format}</th></tr></thead><tbody><tr><th>PC-88</th><td>D88 / 88D</td></tr><tr><th>PC-98 FDD</th><td>D88 / 88D / D98 / 98D / FDI / NFD R0 · R1 / XDF / HDM</td></tr><tr><th>PC-98 HDD</th><td>HDI / NHD / HDD / THD</td></tr><tr><th>PC-98 CD-ROM</th><td>CUE / BIN · MODE1/2048 · MODE1/2352 · MODE2/2352 · CD-DA</td></tr></tbody></table></div></section>
         <section class="compat-section">
           <h2>{c.gameRecords}</h2><p class="muted">{c.compatibilityIntro}</p>
           <div class="table-wrap"><table>

@@ -16,6 +16,12 @@ The first-launch guide covers importing, changing disks, controls, and saving. R
 
 The app runs imported copies; in-game saves are written to those copies. Selecting only an HDI does not grant access to a neighboring font file. Import that font separately through game management.
 
+## PC-98 CD-ROM games
+
+Import the boot floppy or hard disk, CUE, all referenced BIN files and companion fonts as one folder or ZIP. Keep subfolders intact. The app looks for a bootable disk with DOS and CD drivers. If you see “No system files”, check drive A, the hard disk and CD-ROM under **磁盘 → 启动环境与盘位**, then save and restart. Loading a state restores its disc selection.
+
+CDs are read-only. Mixed-mode tracks and CD-DA are supported. On first launch the touchpad can activate when a CD game starts reading the mouse. Manual choices and presets take priority.
+
 ## Progress, details and backups
 
 Use **游戏库** to find a game by name, favorite or category. Choose **进度 → 查看存档** to load a state from its preview. Tap a title to open the overview, disk, configuration and files tabs. The configuration tab includes the game’s controls and fonts.
@@ -47,7 +53,7 @@ Choose controls through **菜单 → 操作方式 / 鼠标**. Assign keys, disk 
 | Confirm tap | Send the selected Enter or Space key; two fingers send the other key |
 | Tool ball | Expand for Esc, Enter, Space, quick save/load, keyboard, and menu; drag to reposition |
 
-The screen keyboard has a full layout and physical keyboards are supported. Automatic mode uses an applied preset, then the previous mode, with swipe keys as the initial default. App menu names are currently displayed in Chinese.
+The screen keyboard has a full layout and physical keyboards are supported. In mouse mode, click the game with an external mouse to capture it. Use the middle button, Back, or Ctrl+H to release. App menu names are currently displayed in Chinese.
 
 A short PC-98 direction press lasts one emulated frame by default. Games that miss short presses can use the eight-frame setting under **完整机器设置 → 手机输出与速度 → 方向键轻点**.
 
@@ -83,6 +89,12 @@ Enable MIDI for the game and select MIDI music in its own settings. The app uses
 
 Disconnecting headphones pauses play. Resume from the menu, or rebuild audio manually through **更多设置 → 恢复声音输出**.
 
+## CRT filters and Debug
+
+Compare Original, Soft and Classic on the same frame under **菜单 → 截图 / 相册 / 画面 → CRT 滤镜**. Each game remembers its setting. Screenshots and save previews use the original pixels.
+
+Open **菜单 → Debug · 运行调试** to pause, advance one frame or watch registers, read-only memory and recent events live. PC-98 also shows optical drive activity and DOS file access. Check disk names and DOS paths before sharing a report.
+
 ## Value editor
 
 Open **数值修改器** in the running menu and search the current value. Play until it changes, then narrow by its new value, increase, decrease, change, or no change until the candidates are clear.
@@ -97,4 +109,4 @@ Export important disks before removing games or uninstalling. Android's Clear st
 
 ## Checking for updates
 
-Open **设置 → 最近更新** to check for stable releases or enable automatic checks. Allow notifications to receive update alerts. The app checks GitHub Releases and falls back to the official website. If the publisher provides an HTTPS mirror feed, enter its URL under **更新源与通知**. Android asks for confirmation before installing an update.
+Open **设置 → 最近更新** to see the latest Android release, source and last check time. Manual checks bypass the 12-hour cache. Automatic checks run when the app opens or resumes, and Android schedules background checks. In-app alerts work without notification permission. The app checks GitHub Releases and falls back to the official website. Enter an optional publisher-provided HTTPS mirror under **更新源与通知**. Android asks for confirmation before installing an update.
