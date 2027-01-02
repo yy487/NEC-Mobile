@@ -543,6 +543,9 @@ final class GameLibrary {
             throw error;
         }
     }
+    private boolean incompleteSystemBios(String name, File file) {
+        return platform == 98 && "bios.rom".equalsIgnoreCase(name) && file.length() < 96 * 1024;
+    }
     private void prepareFirmware(File dest) throws IOException {
         if (!dest.isDirectory() && !dest.mkdirs()) throw new IOException("无法准备游戏固件目录");
         // Mark installed defaults so a later user import can replace them safely.
@@ -554,7 +557,8 @@ final class GameLibrary {
             if (platform == 98 && FontResources.name(name)) continue;
             File target = new File(dest, name), marker = new File(defaults, name);
             boolean soundBios = platform == 98 && Library.soundBiosName(name);
-            if (file.length() == 0 || (soundBios && file.length() != Library.SOUND_BIOS_BYTES)) continue;
+            if (file.length() == 0 || incompleteSystemBios(name, file) ||
+                (soundBios && file.length() != Library.SOUND_BIOS_BYTES)) continue;
             boolean repairSoundBios = soundBios && target.length() != Library.SOUND_BIOS_BYTES;
             if (target.isFile() && !marker.isFile() && !repairSoundBios) continue;
             try (InputStream input = new FileInputStream(file)) { copyFirmware(input, target); }
@@ -572,9 +576,12 @@ final class GameLibrary {
         for (String name : assets) {
             File target = new File(dest, name);
             boolean soundBios = platform == 98 && Library.soundBiosName(name);
-            if (target.isFile() && target.length() > 0 && (!soundBios || target.length() == Library.SOUND_BIOS_BYTES)) continue;
+            File marker = new File(defaults, name);
+            boolean repairDefault = incompleteSystemBios(name, target) && marker.isFile();
+            if (target.isFile() && target.length() > 0 && !repairDefault &&
+                (!soundBios || target.length() == Library.SOUND_BIOS_BYTES)) continue;
             if (!defaults.isDirectory() && !defaults.mkdirs()) throw new IOException("无法记录内置固件来源");
-            new File(defaults, name).createNewFile();
+            marker.createNewFile();
             try (InputStream input = context.getAssets().open(assetDirectory + "/" + name)) { copyFirmware(input, target); }
         }
     }
