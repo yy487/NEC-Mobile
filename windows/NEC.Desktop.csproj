@@ -10,7 +10,7 @@
     <ApplicationIcon>NEC.ico</ApplicationIcon>
     <Product>NEC Mobile</Product>
     <Title>NEC Mobile</Title>
-    <Version>1.0</Version>
+    <Version>1.0.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -19,5 +19,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="NEC.ico"/>
+    <EmbeddedResource Condition="'$(Pc98BiosFile)' != ''" Include="$(Pc98BiosFile)" LogicalName="NEC.PC98.Bios" />
   </ItemGroup>
 </Project>

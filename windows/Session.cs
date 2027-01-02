@@ -195,6 +195,23 @@ internal sealed class Session
         }
     }
 
+    internal static void PrepareSystemBios(string firmware)
+    {
+        string target=Path.Combine(firmware,"bios.rom");
+        if(File.Exists(target)) return;
+        using var source=typeof(Session).Assembly.GetManifestResourceStream("NEC.PC98.Bios");
+        if(source==null) return;
+        if(source.Length!=96*1024) throw new InvalidDataException("内置 PC-98 系统 BIOS 大小不正确。");
+        string part=target+"."+Files.Key()+".part";
+        try
+        {
+            using(var output=new FileStream(part,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                source.CopyTo(output);
+            File.Move(part,target);
+        }
+        finally { File.Delete(part); }
+    }
+
     private void Open(StateInfo? state)
     {
         current = state == null ? game : game with { Platform=state.Platform, Machine=state.Machine };
@@ -208,7 +225,11 @@ internal sealed class Session
             string dest=Path.Combine(firmware,Path.GetFileName(file));
             if (!File.Exists(dest)) File.Copy(file,dest);
         }
-        if(current.Platform==98) GameFonts.Prepare(current,firmware);
+        if(current.Platform==98)
+        {
+            PrepareSystemBios(firmware);
+            GameFonts.Prepare(current,firmware);
+        }
         else Pc88Fonts.Prepare(current);
         string settings=Path.Combine(game.Folder,"machine.cfg");
         File.WriteAllLines(settings+".part",current.Machine.Lines(current.Platform,Drives),new System.Text.UTF8Encoding(false));

@@ -1,6 +1,12 @@
-# NEC Mobile · Windows 1.0 x64
+# NEC Mobile · Windows 1.0.1 x64
 
 这是从 Android 1.4（33）源码基线 `deb563a` 开发的 Windows 桌面端。使用说明见 [使用说明](使用说明.md)。主程序为 `NEC.Desktop.exe`。普通构建使用系统的 .NET 10 Desktop Runtime x64，自包含便携包已附带此运行时。
+
+## 1.0.1 补丁
+
+本次单文件补丁在 Windows 1.0 x64 便携包上使用。退出游戏和游戏库后只替换 `NEC.Desktop.exe`，保留所有配套文件及 `UserData`。PC-98 启动时优先使用游戏专用及公共固件，缺少系统 BIOS 时从补丁提取。旧会话需在游戏详情选择「重新启动」。在「设置 → 关于」可手动检查 GitHub Windows 稳定版。
+
+构建包含 BIOS 的补丁时，在下方自包含发布所用的 `dotnet publish` 命令参数中加入 `-p:Pc98BiosFile=<96 KiB 系统 BIOS 的绝对路径>`。仅使用有权分发的固件。常规构建不嵌入该资源。
 
 ## 1.0 版功能
 

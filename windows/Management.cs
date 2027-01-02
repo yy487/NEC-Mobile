@@ -184,6 +184,7 @@ public partial class MainWindow
         page.Children.Add(Section("关于"));
         string? version=typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         page.Children.Add(Surface(Stack(Field($"NEC Mobile  ·  Windows {version} x64","PC-88  /  M88      PC-98  /  NP2kai",Button("组件许可",Licenses,"info","Outline")),
+            Rule(),Field("Windows 更新","在 GitHub 上检查稳定版，手动下载安装。",Button("检查更新",CheckWindowsUpdate,null,"Outline")),
             Rule(),Text("Ctrl+O 添加游戏     Ctrl+K 搜索     Ctrl+B 切换侧栏     Alt+← 后退",13,"Soft",false,true))));
         PageLayout(page);
     }
